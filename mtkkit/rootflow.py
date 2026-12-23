@@ -8,11 +8,20 @@ import shutil
 import subprocess
 import time
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from .fastboot import Fastboot, FastbootError
 
 log = logging.getLogger("mtkkit.rootflow")
+
+LineSink = Callable[[str], None]
+
+
+def _say(msg: str, on_line: Optional[LineSink] = None) -> None:
+    if on_line:
+        on_line(msg)
+    else:
+        print(msg)
 
 UNLOCK_WIPE_WARNING = """\
 ===============================================================
@@ -71,46 +80,208 @@ UNLOCK_COMMANDS = [
 ]
 
 
-def cmd_unlock(fb: Fastboot, assume_yes: bool = False) -> int:
-    print(UNLOCK_WIPE_WARNING)
+def cmd_unlock(fb: Optional[Fastboot], assume_yes: bool = False,
+               via_brom: bool = False, on_line: Optional[LineSink] = None) -> int:
+    if via_brom:
+        return cmd_unlock_brom(assume_yes=assume_yes, on_line=on_line)
+    if fb is None:
+        print("no fastboot device — use --via-brom or reboot to bootloader")
+        return 2
+    _say(UNLOCK_WIPE_WARNING, on_line)
     state = (fb.getvar("unlocked") or "?").strip()
-    print(f"Current unlock state: {state}")
+    _say(f"Current unlock state: {state}", on_line)
     if state.lower() == "yes":
-        print("Bootloader is already unlocked — nothing to do.")
+        _say("Bootloader is already unlocked — nothing to do.", on_line)
         return 0
     if not _confirm("Proceed with bootloader unlock?", assume_yes):
-        print("Aborted.")
+        _say("Aborted.", on_line)
         return 1
 
     errors = []
     for cmd, note in UNLOCK_COMMANDS:
-        print(f"Trying: {cmd} ({note})")
+        _say(f"Trying: {cmd} ({note})", on_line)
         try:
             fb.raw(cmd, timeout_ms=180000)
         except FastbootError as exc:
             errors.append(f"{cmd}: {exc}")
             continue
-        print(f"  accepted: {cmd}")
+        _say(f"  accepted: {cmd}", on_line)
         time.sleep(1.0)
         new_state = (fb.getvar("unlocked") or "?").strip()
-        print(f"Unlock state now: {new_state}")
+        _say(f"Unlock state now: {new_state}", on_line)
         if new_state.lower() in ("yes", "true", "1"):
             print("Bootloader unlocked.")
             return 0
-        print("  device accepted the command but state did not change yet;")
-        print("  if the phone shows a confirmation screen, accept it on-device")
-        print("  and re-run 'mtkkit unlock' to verify.")
+        _say("  device accepted the command but state did not change yet;", on_line)
+        _say("  if the phone shows a confirmation screen, accept it on-device", on_line)
+        _say("  and re-run 'mtkkit unlock' to verify.", on_line)
         return 0
 
-    print("All unlock commands were rejected:")
+    _say("All unlock commands were rejected:", on_line)
     for line in errors:
-        print(f"  {line}")
-    print()
-    print("This usually means the OEM gates unlock (Xiaomi/Infinix/Tecno/Huawei")
-    print("token flow etc). Options:")
-    print("  * use the manufacturer unlock procedure")
-    print("  * if you have mtkclient installed, try:  mtkkit deep -- da seccfg unlock")
+        _say(f"  {line}", on_line)
+    _say("", on_line)
+    _say("This usually means the OEM gates unlock (Xiaomi/Infinix/Tecno/Huawei", on_line)
+    _say("token flow etc). Options:", on_line)
+    _say("  * use the manufacturer unlock procedure", on_line)
+    _say("  * unlock via the BROM engine:  mtkkit unlock --via-brom", on_line)
     return 2
+
+
+# ---------------------------------------------------------------------------
+# BROM engine flows (mtkclient: da seccfg unlock / vbmeta / w-boot ...)
+# ---------------------------------------------------------------------------
+
+BROM_WIPE_PARTITIONS = "userdata,metadata,md_udc,cache"
+
+
+def cmd_unlock_brom(assume_yes: bool = False, on_line: Optional[LineSink] = None) -> int:
+    """Unlock the bootloader through the mtkclient BROM/DA engine."""
+    from .engine import EngineError, require_engine
+
+    engine = require_engine()
+    _say(UNLOCK_WIPE_WARNING, on_line)
+    _say("Схема (движок mtkclient):", on_line)
+    _say("  1. da seccfg unlock        — разблокировка загрузчика", on_line)
+    _say(f"  2. e {BROM_WIPE_PARTITIONS}  — стирание данных", on_line)
+    _say("  3. da vbmeta 3             — отключение verity/verification", on_line)
+    _say("  4. reset                   — перезагрузка", on_line)
+    if not _confirm("Proceed with BROM unlock?", assume_yes):
+        _say("Aborted.", on_line)
+        return 1
+
+    try:
+        _say(">> mtk da seccfg unlock", on_line)
+        if engine.seccfg("unlock", on_line=on_line) != 0:
+            _say("seccfg unlock failed — возможно, включён SLA/DAA (нужен auth-файл).", on_line)
+            return 2
+        _say(f">> mtk e {BROM_WIPE_PARTITIONS}", on_line)
+        engine.erase(BROM_WIPE_PARTITIONS, on_line=on_line)
+        _say(">> mtk da vbmeta 3", on_line)
+        engine.vbmeta_disable(on_line=on_line)
+        _say(">> mtk reset", on_line)
+        engine.reset(on_line=on_line)
+    except EngineError as exc:
+        _say(f"error: {exc}", on_line)
+        return 1
+
+    _say("Готово: загрузчик разблокирован, телефон перезагружается.", on_line)
+    _say("Отключите USB-кабель и дайте ему загрузиться.", on_line)
+    return 0
+
+
+def brom_dump_boot(workdir: str = "mtkkit-backup",
+                   on_line: Optional[LineSink] = None) -> str:
+    """Dump stock boot (+ vbmeta) via the engine. Returns the boot image path."""
+    from .engine import require_engine
+
+    engine = require_engine()
+    os.makedirs(workdir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    boot_path = os.path.join(workdir, f"boot-stock-{stamp}.img")
+    vbmeta_path = os.path.join(workdir, f"vbmeta-stock-{stamp}.img")
+
+    _say(">> mtk r boot " + boot_path, on_line)
+    if engine.read_partition("boot", boot_path, on_line=on_line) != 0:
+        raise RuntimeError("не удалось прочитать раздел boot (телефон в BROM?)")
+    _say(">> mtk r vbmeta " + vbmeta_path, on_line)
+    if engine.read_partition("vbmeta", vbmeta_path, on_line=on_line) != 0:
+        _say("(vbmeta не прочитался — не страшно, продолжаем)", on_line)
+    _say(f"Сохранено: {boot_path}", on_line)
+    return boot_path
+
+
+def adb_patch_phase(boot_img: str, workdir: str = "mtkkit-backup",
+                    on_line: Optional[LineSink] = None) -> str:
+    """Guide the Magisk patch over adb and pull the patched image.
+
+    Returns the local path of the patched boot image.
+    """
+    from .adb import AdbError, try_adb
+
+    adb = try_adb()
+    if adb is None:
+        raise RuntimeError("adb не найден — установите platform-tools")
+    if not adb.is_ready():
+        raise RuntimeError(f"adb-устройство не готово (state: {adb.state()})")
+
+    remote = "/sdcard/Download/boot.img"
+    _say(f">> adb push {boot_img} {remote}", on_line)
+    adb.push(boot_img, remote)
+
+    _say("", on_line)
+    _say("Теперь на телефоне:", on_line)
+    _say("  1. Установите Magisk APK (github.com/topjohnwu/Magisk/releases)", on_line)
+    _say("     можно так:  mtkkit adb install Magisk.apk", on_line)
+    _say("  2. Magisk → «Установка» → «Выбрать и пропатчить файл»", on_line)
+    _say("     → выберите /sdcard/Download/boot.img", on_line)
+    _say("  3. Дождитесь появления magisk_patched-*.img в /sdcard/Download", on_line)
+
+    patched_remote = None
+    for _ in range(600):  # ждём до 10 минут
+        time.sleep(2)
+        try:
+            listing = adb.shell("ls", "/sdcard/Download/")
+        except AdbError:
+            continue
+        names = [n for n in listing.split() if n.startswith("magisk_patched")]
+        if names:
+            patched_remote = "/sdcard/Download/" + sorted(names)[-1]
+            break
+
+    if patched_remote is None:
+        raise RuntimeError("magisk_patched-*.img так и не появился на телефоне")
+
+    os.makedirs(workdir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    local = os.path.join(workdir, f"boot-magisk-patched-{stamp}.img")
+    _say(f">> adb pull {patched_remote} {local}", on_line)
+    adb.pull(patched_remote, local)
+    _say(f"Пропатченный образ получен: {local}", on_line)
+    return local
+
+
+def brom_flash_patched(patched_img: str, on_line: Optional[LineSink] = None) -> int:
+    """Flash the Magisk-patched boot and disable verity via the engine."""
+    from .engine import EngineError, require_engine
+
+    engine = require_engine()
+    try:
+        _say(">> mtk da vbmeta 3", on_line)
+        engine.vbmeta_disable(on_line=on_line)
+        _say(f">> mtk w boot {patched_img}", on_line)
+        if engine.write_partition("boot", patched_img, on_line=on_line) != 0:
+            _say("запись boot не удалась", on_line)
+            return 2
+        _say(">> mtk reset", on_line)
+        engine.reset(on_line=on_line)
+    except EngineError as exc:
+        _say(f"error: {exc}", on_line)
+        return 1
+    _say("Готово! Отключите кабель, телефон перезагружается с root.", on_line)
+    return 0
+
+
+def cmd_root_brom(workdir: str = "mtkkit-backup", assume_yes: bool = False,
+                  on_line: Optional[LineSink] = None) -> int:
+    """Interactive BROM root wizard (dump → Magisk patch over adb → flash)."""
+    _say("=== Root через BROM (mtkclient + Magisk) ===", on_line)
+    _say("Шаг 1. Выключите телефон, подключите USB (BROM/preloader).", on_line)
+    if not _confirm("Телефон подключён в BROM. Дампить boot?", assume_yes):
+        return 1
+    boot_img = brom_dump_boot(workdir, on_line=on_line)
+
+    _say("", on_line)
+    _say("Шаг 2. Включите телефон, дождитесь загрузки системы.", on_line)
+    if not _confirm("Система загрузилась, adb доступен?", assume_yes):
+        return 1
+    patched = adb_patch_phase(boot_img, workdir, on_line=on_line)
+
+    _say("", on_line)
+    _say("Шаг 3. Выключите телефон снова и подключите его в BROM.", on_line)
+    if not _confirm("Телефон снова в BROM. Прошить пропатченный boot?", assume_yes):
+        return 1
+    return brom_flash_patched(patched, on_line=on_line)
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +290,8 @@ def cmd_unlock(fb: Fastboot, assume_yes: bool = False) -> int:
 
 
 def cmd_flash(fb: Fastboot, partition: str, image: str, slot: str = "",
-              both_slots: bool = False, assume_yes: bool = False) -> int:
+              both_slots: bool = False, assume_yes: bool = False,
+              on_line: Optional[LineSink] = None) -> int:
     data = _load_image(image)
     suffix = fb.slot_suffix() if fb.is_ab() else ""
 
@@ -136,20 +308,20 @@ def cmd_flash(fb: Fastboot, partition: str, image: str, slot: str = "",
         # last resort: try the bare name
         targets = [partition]
 
-    print(f"Image: {image} ({len(data)} bytes)")
+    _say(f"Image: {image} ({len(data)} bytes)", on_line)
     for t in targets:
         ptype = fb.getvar(f"partition-type:{t}") or "?"
         size = fb.getvar(f"partition-size:{t}") or "?"
-        print(f"Target: {t} (type {ptype}, size {size})")
+        _say(f"Target: {t} (type {ptype}, size {size})", on_line)
 
     if not _confirm(f"Flash {', '.join(targets)}?", assume_yes):
-        print("Aborted.")
+        _say("Aborted.", on_line)
         return 1
 
     for t in targets:
-        print(f"Flashing {t} ...")
+        _say(f"Flashing {t} ...", on_line)
         fb.flash(t, data, progress=_progress_printer(t))
-    print("Done.")
+    _say("Done.", on_line)
     return 0
 
 
@@ -172,10 +344,16 @@ Rooting flow (Magisk):
 """
 
 
-def cmd_root(fb: Fastboot, boot_img: str, patched_img: Optional[str] = None,
+def cmd_root(fb: Optional[Fastboot], boot_img: str, patched_img: Optional[str] = None,
              vbmeta: str = "skip", both_slots: bool = False,
              no_reboot: bool = False, workdir: str = "mtkkit-backup",
-             assume_yes: bool = False) -> int:
+             assume_yes: bool = False, via_brom: bool = False,
+             on_line: Optional[LineSink] = None) -> int:
+    if via_brom:
+        return cmd_root_brom(workdir=workdir, assume_yes=assume_yes, on_line=on_line)
+    if fb is None:
+        print("no fastboot device — use --via-brom or reboot to bootloader")
+        return 2
     state = (fb.getvar("unlocked") or "?").strip()
     print(f"Bootloader unlock state: {state}")
     if state.lower() not in ("yes", "true", "1"):
