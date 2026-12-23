@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mtkkit"
+version = "0.1.0"
+description = "Toolkit for MediaTek Android devices: BROM/preloader access, fastboot, bootloader unlock, rooting"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = [
+    "pyusb>=1.2",
+    "pyserial>=3.5",
+    "libusb-package>=1.0",
+]
+
+[project.scripts]
+mtkkit = "mtkkit.cli:main"
+
+[tool.setuptools]
+packages = ["mtkkit"]

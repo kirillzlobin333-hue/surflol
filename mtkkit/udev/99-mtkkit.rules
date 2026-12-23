@@ -1,0 +1,21 @@
+# udev rules for MediaTek boot-mode devices (mtkkit)
+#
+# Install:  sudo cp 99-mtkkit.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload && sudo udevadm trigger
+#
+# TAG+="uaccess" grants access to the active seat user; the MODE fallback
+# covers headless use. Tighten to your needs in shared environments.
+
+# MediaTek BROM / Preloader / VCOM
+SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", MODE="0666", TAG+="uaccess"
+
+# LG preloader
+SUBSYSTEM=="usb", ATTR{idVendor}=="1004", ATTR{idProduct}=="6000", MODE="0666", TAG+="uaccess"
+# OPPO preloader
+SUBSYSTEM=="usb", ATTR{idVendor}=="22d9", ATTR{idProduct}=="0006", MODE="0666", TAG+="uaccess"
+# Sony MTK BROM
+SUBSYSTEM=="usb", ATTR{idVendor}=="0fce", MODE="0666", TAG+="uaccess"
+
+# Fastboot interfaces (any vendor)
+SUBSYSTEM=="usb", ATTR{bInterfaceClass}=="ff", ATTR{bInterfaceSubClass}=="42", ATTR{bInterfaceProtocol}=="03", MODE="0666", TAG+="uaccess"
