@@ -165,6 +165,7 @@ def setup(clone: bool = False, assume_yes: bool = False) -> int:
     """
     if find_engine() is not None:
         print("Движок mtkclient уже доступен:", find_engine().name)
+        _ensure_magisk()
         return 0
 
     if clone:
@@ -187,11 +188,43 @@ def setup(clone: bool = False, assume_yes: bool = False) -> int:
     rc = subprocess.call([sys.executable, "-m", "pip", "install", "--no-deps", MTKCLIENT_ZIP])
     if rc == 0:
         print("Движок mtkclient установлен.")
-        return 0 if ok else 1
-    print("Не удалось установить mtkclient автоматически.")
-    print("Сделайте это вручную:")
-    print(f"  {sys.executable} -m pip install {MTKCLIENT_ZIP}")
-    return 3
+    else:
+        print("Не удалось установить mtkclient автоматически.")
+        print("Сделайте это вручную:")
+        print(f"  {sys.executable} -m pip install {MTKCLIENT_ZIP}")
+        return 3
+
+    _ensure_magisk()
+    return 0 if ok else 1
+
+
+def _ensure_magisk() -> None:
+    """Download the Magisk APK into the data folder (best effort)."""
+    print("Проверяю Magisk APK в папке данных ...")
+    try:
+        from .downloader import download_magisk, find_magisk_apk
+
+        existing = find_magisk_apk()
+        if existing:
+            print(f"Magisk уже скачан: {existing}")
+            return
+        path = download_magisk(progress=_download_progress())
+        print(f"Magisk скачан: {path}")
+    except Exception as exc:
+        print(f"(не критично) Magisk не скачался: {exc}")
+        print("Скачаете позже кнопкой в программе или командой: mtkkit magisk")
+
+
+def _download_progress():
+    last = [-1]
+
+    def cb(got, total):
+        pct = int(got * 100 / total) if total else 0
+        if pct != last[0] and pct % 10 == 0:
+            print(f"  загрузка Magisk: {pct}%")
+            last[0] = pct
+
+    return cb
 
 
 def _pip_install_best_effort(packages: list[str]) -> bool:

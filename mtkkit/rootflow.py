@@ -211,10 +211,17 @@ def adb_patch_phase(boot_img: str, workdir: Optional[str] = None,
     _say(f">> adb push {boot_img} {remote}", on_line)
     adb.push(boot_img, remote)
 
+    from .downloader import find_magisk_apk
+
+    apk = find_magisk_apk(workdir or config.workdir())
     _say("", on_line)
     _say("Теперь на телефоне:", on_line)
-    _say("  1. Установите Magisk APK (github.com/topjohnwu/Magisk/releases)", on_line)
-    _say("     можно так:  mtkkit adb install Magisk.apk", on_line)
+    if apk:
+        _say(f"  1. Magisk уже скачан программой: {apk}", on_line)
+        _say("     установите его на телефон (в GUI — кнопка «Установить Magisk", on_line)
+        _say("     на телефон», или: mtkkit adb install <путь к apk>)", on_line)
+    else:
+        _say("  1. Скачайте Magisk кнопкой «Скачать Magisk APK» в программе", on_line)
     _say("  2. Magisk → «Установка» → «Выбрать и пропатчить файл»", on_line)
     _say("     → выберите /sdcard/Download/boot.img", on_line)
     _say("  3. Дождитесь появления magisk_patched-*.img в /sdcard/Download", on_line)
@@ -242,6 +249,28 @@ def adb_patch_phase(boot_img: str, workdir: Optional[str] = None,
     adb.pull(patched_remote, local)
     _say(f"Пропатченный образ получен: {local}", on_line)
     return local
+
+
+def adb_install_magisk(apk: Optional[str] = None,
+                      on_line: Optional[LineSink] = None) -> str:
+    """Install the downloaded Magisk APK onto the device over adb."""
+    from .adb import try_adb
+    from .downloader import download_magisk, find_magisk_apk
+
+    adb = try_adb()
+    if adb is None:
+        raise RuntimeError("adb не найден — установите platform-tools")
+    if not adb.is_ready():
+        raise RuntimeError(f"adb-устройство не готово (state: {adb.state()})")
+
+    path = apk or find_magisk_apk()
+    if path is None:
+        _say("Magisk ещё не скачан — качаю ...", on_line)
+        path = download_magisk()
+    _say(f">> adb install {path}", on_line)
+    adb.install(path)
+    _say("Magisk установлен на телефон.", on_line)
+    return path
 
 
 def brom_flash_patched(patched_img: str, on_line: Optional[LineSink] = None) -> int:

@@ -118,6 +118,9 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--via-brom", action="store_true",
                     help="сценарий через BROM-движок (дамп boot → Magisk → прошивка)")
 
+    mg = sub.add_parser("magisk", help="скачать Magisk APK в папку данных")
+    mg.add_argument("--force", action="store_true", help="скачать заново")
+
     # -- engine / adb passthrough -------------------------------------------
     d = sub.add_parser("engine", help="прямой доступ к движку mtkclient")
     d.add_argument("args", nargs=argparse.REMAINDER, help="аргументы mtkclient (после --)")
@@ -333,6 +336,28 @@ def cmd_root(args) -> int:
         )
 
 
+def cmd_magisk(args) -> int:
+    from .downloader import DownloadError, download_magisk
+
+    last = [-1]
+
+    def progress(got, total):
+        pct = int(got * 100 / total) if total else 0
+        if pct != last[0] and pct % 10 == 0:
+            print(f"\rзагрузка: {pct}%", end="", flush=True)
+            last[0] = pct
+
+    try:
+        path = download_magisk(progress=progress, force=args.force)
+    except DownloadError as exc:
+        print(f"error: {exc}")
+        return 1
+    print(f"\nMagisk APK: {path}")
+    print("Установить на телефон: подключите его по USB и выполните "
+          "mtkkit adb install <этот файл>")
+    return 0
+
+
 def cmd_engine(args) -> int:
     extra = [a for a in args.args if a != "--"]
     eng = engine_mod.require_engine()
@@ -370,6 +395,7 @@ def main(argv=None) -> int:
         "boot": cmd_boot,
         "reboot": cmd_reboot,
         "fastboot-mode": cmd_fastboot_mode,
+        "magisk": cmd_magisk,
         "root": cmd_root,
         "engine": cmd_engine,
         "deep": cmd_engine,

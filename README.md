@@ -83,8 +83,15 @@ python -m mtkkit setup --clone    # git clone в engine/mtkclient
 | Что | Куда |
 |---|---|
 | бэкапы boot/vbmeta, magisk_patched, дампы | папка данных (по умолчанию `D:\mtkkit`) |
+| Magisk APK | папка данных — программа качает его сама, без браузера |
 | сама программа и её движок (venv) | папка, куда вы распаковали архив (совет: `D:\`) |
-| Magisk APK | качается браузером — в папку загрузок браузера |
+
+**Всё качает сама программа.** При первом запуске `run.bat` ставит движок
+mtkclient **и** сразу скачивает Magisk APK в папку данных — всё в одном месте.
+Кнопки в GUI: «Скачать Magisk APK» (обновить/скачать заново) и «Установить
+Magisk на телефон» (ставит APK на подключённый телефон через adb, без
+ручного копирования). В CLI то же самое: `mtkkit magisk` и
+`mtkkit adb install <файл>`.
 
 ## Команды CLI
 
@@ -101,6 +108,7 @@ python -m mtkkit setup --clone    # git clone в engine/mtkclient
 | `mtkkit root --via-brom` | мастер-сценарий рута: дамп boot → патч Magisk → прошивка |
 | `mtkkit root --boot stock.img --patched magisk.img` | рут через fastboot |
 | `mtkkit reboot [bootloader]` | перезагрузка (adb или fastboot) |
+| `mtkkit magisk` | скачать Magisk APK в папку данных |
 | `mtkkit engine -- printgpt` | любая команда mtkclient напрямую |
 | `mtkkit adb -- devices` | любая команда adb напрямую |
 

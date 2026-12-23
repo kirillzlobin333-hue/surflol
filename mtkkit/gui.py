@@ -64,7 +64,8 @@ class App:
             ("Рут: шаг 1 — дамп boot", self.on_root_dump),
             ("Рут: шаг 2 — патч Magisk", self.on_root_patch),
             ("Рут: шаг 3 — прошивка", self.on_root_flash),
-            ("Скачать Magisk", lambda: webbrowser.open(MAGISK_URL)),
+            ("Скачать Magisk APK", self.on_download_magisk),
+            ("Установить Magisk на телефон", self.on_install_magisk),
         ]
         for i, (label, cmd) in enumerate(buttons):
             b = ttk.Button(grid, text=label, command=cmd)
@@ -194,6 +195,41 @@ class App:
 
     def on_setup(self) -> None:
         self.run_bg("установка движка", lambda: engine_mod.setup())
+
+    def on_download_magisk(self) -> None:
+        def work():
+            from .downloader import DownloadError, download_magisk
+
+            last = [-1]
+
+            def progress(got, total):
+                pct = int(got * 100 / total) if total else 0
+                if pct != last[0] and pct % 10 == 0:
+                    self.q.put(f"загрузка Magisk: {pct}%")
+                    last[0] = pct
+
+            try:
+                path = download_magisk(progress=progress, force=True)
+                self.q.put(f"Magisk APK скачан: {path}")
+            except DownloadError as exc:
+                self.q.put(f"ошибка загрузки: {exc}")
+                self.q.put("открываю страницу Magisk в браузере как запасной вариант ...")
+                webbrowser.open(MAGISK_URL)
+
+        self.run_bg("загрузка Magisk", work)
+
+    def on_install_magisk(self) -> None:
+        if not messagebox.askyesno(
+            "mtkkit",
+            "Установить Magisk APK на телефон через adb?\n"
+            "Телефон должен быть включён, с разрешённой отладкой по USB.",
+        ):
+            return
+
+        def work():
+            rootflow.adb_install_magisk(on_line=self.q.put)
+
+        self.run_bg("установка Magisk", work)
 
     def on_info(self) -> None:
         def work():
@@ -348,7 +384,8 @@ class App:
             "mtkkit",
             "Шаг 2: патч через Magisk.\n"
             "1) Включите телефон и разрешите adb.\n"
-            "2) Установите Magisk (кнопка «Скачать Magisk»).\n"
+            "2) Magisk скачан программой в папку данных — установите его "
+            "кнопкой «Установить Magisk на телефон».\n"
             "3) Magisk → Установка → Выбрать и пропатчить файл → boot.img "
             "из /sdcard/Download.\n\n"
             "Когда начнёте патч — нажмите Да, программа сама дождётся "
