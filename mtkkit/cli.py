@@ -124,6 +124,11 @@ def build_parser() -> argparse.ArgumentParser:
     mg = sub.add_parser("magisk", help="скачать Magisk APK в папку данных")
     mg.add_argument("--force", action="store_true", help="скачать заново")
 
+    au = sub.add_parser("audit", help="проверить телефон на дыры (adb, только чтение)")
+    au.add_argument("--json", action="store_true", help="вывод в JSON")
+
+    sub.add_parser("uninstall", help="удалить программу с компьютера")
+
     # -- engine / adb passthrough -------------------------------------------
     d = sub.add_parser("engine", help="прямой доступ к движку mtkclient")
     d.add_argument("args", nargs=argparse.REMAINDER, help="аргументы mtkclient (после --)")
@@ -363,6 +368,48 @@ def cmd_magisk(args) -> int:
     return 0
 
 
+AUDIT_MARKS = {"ok": "[ OK ]", "warn": "[ ! ]", "fail": "[FAIL]", "info": "[ i ]"}
+
+
+def cmd_audit(args) -> int:
+    from .adb import AdbError, try_adb
+    from . import phoneaudit
+
+    adb = try_adb()
+    if adb is None:
+        print("adb не найден — установите platform-tools")
+        return 3
+    if not adb.is_ready():
+        print(f"Телефон не готов (adb: {adb.state()}). Включите его и разрешите отладку по USB.")
+        return 1
+    try:
+        results = phoneaudit.run_audit(adb)
+    except AdbError as exc:
+        print(f"error: {exc}")
+        return 1
+
+    if args.json:
+        import dataclasses
+        import json
+
+        print(json.dumps([dataclasses.asdict(r) for r in results],
+                         ensure_ascii=False, indent=2))
+    else:
+        for r in results:
+            print(f"{AUDIT_MARKS.get(r.status, '[?]')} {r.name}: {r.detail}")
+            if r.advice:
+                print(f"        → {r.advice}")
+        print()
+        print(phoneaudit.summarize(results))
+    return 0 if not any(r.status == phoneaudit.FAIL for r in results) else 1
+
+
+def cmd_uninstall(args) -> int:
+    from . import selfdelete
+
+    return selfdelete.uninstall()
+
+
 def cmd_engine(args) -> int:
     extra = [a for a in args.args if a != "--"]
     eng = engine_mod.require_engine()
@@ -401,6 +448,8 @@ def main(argv=None) -> int:
         "reboot": cmd_reboot,
         "fastboot-mode": cmd_fastboot_mode,
         "magisk": cmd_magisk,
+        "audit": cmd_audit,
+        "uninstall": cmd_uninstall,
         "root": cmd_root,
         "engine": cmd_engine,
         "deep": cmd_engine,

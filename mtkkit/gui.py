@@ -1,12 +1,8 @@
-"""Tkinter GUI for mtkkit — beginner-friendly version.
+"""Tkinter GUI for mtkkit — красивый, beginner-friendly вариант.
 
-Big tabs («Подключение», «Разблокировка», «Рут», «Прошивка и установка»),
-one big green button per action and plain-Russian hints. All heavy work runs
-in worker threads; the journal pane is fed through a queue.
-
-The root wizard is fully automatic: it detects the phone in each mode by
-itself and only asks the user for physical actions (plug the cable, tap in
-Magisk).
+Вкладки «для чайника»: 1. Подключение, 2. Разблокировка, 3. Рут,
+4. Прошивка и установка, 5. Проверка телефона. Цвета, крупные кнопки,
+тёмный журнал. Вся тяжёлая работа — в фоновых потоках.
 """
 
 from __future__ import annotations
@@ -19,18 +15,64 @@ import tkinter as tk
 import webbrowser
 from tkinter import END, filedialog, messagebox, simpledialog, ttk
 
+from . import __version__
 from . import engine as engine_mod
-from . import rootflow
+from . import phoneaudit, rootflow, selfdelete
 from . import transport as T
 
 log = logging.getLogger("mtkkit.gui")
 
 MAGISK_URL = "https://github.com/topjohnwu/Magisk/releases/latest"
 
-BIG = ("", 12, "bold")
-NORM = ("", 10)
-HINT = ("", 9)
-TITLE = ("", 14, "bold")
+FONT = ("Segoe UI", 10)
+FONT_HINT = ("Segoe UI", 9)
+FONT_TITLE = ("Segoe UI", 14, "bold")
+FONT_BIGBTN = ("Segoe UI", 11, "bold")
+
+BG = "#eef2f7"
+DARK = "#12263f"
+ACCENT = "#1565c0"
+GREEN = "#2e7d32"
+RED = "#c62828"
+GREY = "#5a6a7d"
+
+
+def _apply_style(root: "tk.Tk") -> ttk.Style:
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+    style.configure(".", background=BG, font=FONT)
+    style.configure("TFrame", background=BG)
+    style.configure("TLabel", background=BG)
+    style.configure("Hint.TLabel", background=BG, foreground=GREY, font=FONT_HINT)
+    style.configure("Title.TLabel", background=BG, foreground=DARK, font=FONT_TITLE)
+    style.configure("Status.TLabel", background=BG, foreground=ACCENT, font=FONT_BIGBTN)
+    style.configure("Header.TFrame", background=DARK)
+    style.configure("Header.TLabel", background=DARK, foreground="white",
+                    font=("Segoe UI", 12, "bold"))
+    style.configure("HeaderSmall.TLabel", background=DARK, foreground="#c7d6e8",
+                    font=FONT_HINT)
+    style.configure("TNotebook", background=BG, borderwidth=0)
+    style.configure("TNotebook.Tab", padding=(16, 7), font=("Segoe UI", 10))
+    style.map("TNotebook.Tab",
+              background=[("selected", "#d3e2f5")],
+              foreground=[("selected", DARK)])
+    style.configure("TButton", padding=(10, 6), font=FONT)
+    style.configure("Big.TButton", font=FONT_BIGBTN, padding=(14, 10))
+    style.configure("Green.TButton", font=("Segoe UI", 12, "bold"),
+                    padding=(16, 11), background=GREEN, foreground="white")
+    style.map("Green.TButton", background=[("active", "#1b5e20")])
+    style.configure("Red.TButton", font=("Segoe UI", 10, "bold"),
+                    padding=(12, 7), background=RED, foreground="white")
+    style.map("Red.TButton", background=[("active", "#8e0000")])
+    style.configure("Treeview", background="white", fieldbackground="white",
+                    rowheight=28, font=FONT)
+    style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
+    style.configure("TProgressbar", troughcolor="#d6dee8", background=ACCENT)
+    root.configure(background=BG)
+    return style
 
 
 class App:
@@ -38,9 +80,10 @@ class App:
         self.root = root
         self.q: queue.Queue = queue.Queue()
         self.busy = False
-        root.title("mtkkit — разблокировка и рут для телефонов MediaTek")
-        root.minsize(820, 640)
+        root.title(f"mtkkit {__version__} — разблокировка и рут для MediaTek")
+        root.minsize(880, 660)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
+        _apply_style(root)
 
         self._build()
         self._poll_status()
@@ -50,54 +93,67 @@ class App:
     # -- layout -------------------------------------------------------------
 
     def _build(self) -> None:
-        top = ttk.Frame(self.root, padding=(10, 8))
-        top.pack(fill="x")
-        self.status_var = tk.StringVar(value="Проверяю подключение...")
-        ttk.Label(top, textvariable=self.status_var, font=NORM).pack(side="left")
-        ttk.Button(top, text="Обновить", command=self._poll_status).pack(side="right")
+        header = ttk.Frame(self.root, style="Header.TFrame", padding=(16, 10))
+        header.pack(fill="x")
+        ttk.Label(header, text="mtkkit — разблокировка и рут для телефонов MediaTek",
+                  style="Header.TLabel").pack(side="left")
+        ttk.Label(header, text=f"версия {__version__}",
+                  style="HeaderSmall.TLabel").pack(side="right")
 
-        workrow = ttk.Frame(self.root, padding=(10, 0))
+        statusbar = ttk.Frame(self.root, padding=(16, 8))
+        statusbar.pack(fill="x")
+        self.status_var = tk.StringVar(value="Проверяю подключение...")
+        ttk.Label(statusbar, textvariable=self.status_var, style="Status.TLabel",
+                  wraplength=700).pack(side="left")
+        ttk.Button(statusbar, text="⟳ Обновить", command=self._poll_status).pack(side="right")
+
+        workrow = ttk.Frame(self.root, padding=(16, 0))
         workrow.pack(fill="x")
-        ttk.Label(workrow, text="Папка данных (бэкапы, загрузки):", font=HINT).pack(side="left")
+        ttk.Label(workrow, text="Папка данных (бэкапы, загрузки):", style="Hint.TLabel").pack(side="left")
         self.workdir_var = tk.StringVar(value=self._current_workdir())
-        ttk.Label(workrow, textvariable=self.workdir_var, foreground="#0055aa", font=HINT).pack(side="left", padx=6)
+        ttk.Label(workrow, textvariable=self.workdir_var, foreground=ACCENT,
+                  font=FONT_HINT).pack(side="left", padx=6)
         ttk.Button(workrow, text="Выбрать папку...", command=self.on_choose_workdir).pack(side="left")
 
         self.nb = ttk.Notebook(self.root)
-        self.nb.pack(fill="both", expand=True, padx=10, pady=8)
+        self.nb.pack(fill="both", expand=True, padx=12, pady=8)
         self._build_tab_connect()
         self._build_tab_unlock()
         self._build_tab_root()
         self._build_tab_flash()
+        self._build_tab_audit()
 
-        bottom = ttk.Frame(self.root, padding=(10, 4))
-        bottom.pack(fill="both", expand=False)
-        ttk.Label(bottom, text="Журнал (что делает программа):", font=NORM).pack(anchor="w")
+        bottom = ttk.Frame(self.root, padding=(16, 4))
+        bottom.pack(fill="both")
+        ttk.Label(bottom, text="Журнал (что делает программа):", font=FONT).pack(anchor="w")
         logframe = ttk.Frame(bottom)
-        logframe.pack(fill="both", expand=True)
-        self.log_widget = tk.Text(logframe, height=10, wrap="word",
-                                  state="disabled", font=("Consolas", 9))
+        logframe.pack(fill="both", expand=False)
+        self.log_widget = tk.Text(logframe, height=9, wrap="word", state="disabled",
+                                  background="#0f1722", foreground="#d5e3f5",
+                                  insertbackground="white", font=("Consolas", 9),
+                                  relief="flat", padx=8, pady=6)
         scroll = ttk.Scrollbar(logframe, command=self.log_widget.yview)
         self.log_widget.configure(yscrollcommand=scroll.set)
         self.log_widget.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
     def _tab(self, title: str) -> ttk.Frame:
-        frame = ttk.Frame(self.nb, padding=16)
+        frame = ttk.Frame(self.nb, padding=18)
         self.nb.add(frame, text=title)
         return frame
 
     def _hint(self, parent, text: str) -> None:
-        ttk.Label(parent, text=text, font=HINT, foreground="#444",
-                  wraplength=740, justify="left").pack(anchor="w", pady=(6, 2))
+        ttk.Label(parent, text=text, style="Hint.TLabel",
+                  wraplength=780, justify="left").pack(anchor="w", pady=(6, 2))
 
     # -- tab 1: connection ----------------------------------------------------
 
     def _build_tab_connect(self) -> None:
-        tab = self._tab("1. Подключение")
-        ttk.Label(tab, text="Шаг 1. Подключите телефон к компьютеру", font=TITLE).pack(anchor="w")
-        ttk.Label(tab, textvariable=self.status_var, font=BIG, foreground="#0055aa",
-                  wraplength=740).pack(anchor="w", pady=6)
+        tab = self._tab("  1. Подключение  ")
+        ttk.Label(tab, text="Шаг 1. Подключите телефон к компьютеру",
+                  style="Title.TLabel").pack(anchor="w")
+        ttk.Label(tab, textvariable=self.status_var, style="Status.TLabel",
+                  wraplength=780).pack(anchor="w", pady=8)
         self._hint(tab,
                    "Обычный способ: включите телефон и включите «Отладку по USB» "
                    "(Настройки → О телефоне → 7 раз нажмите «Номер сборки» → появится "
@@ -108,44 +164,42 @@ class App:
                    "зажмите и держите кнопку громкости (обычно «+») и подключите кабель. "
                    "Программа сама увидит телефон.")
         row = ttk.Frame(tab)
-        row.pack(anchor="w", pady=10)
+        row.pack(anchor="w", pady=12)
         ttk.Button(row, text="Что за телефон? (инфо)", command=self.on_info).pack(side="left", padx=4)
         ttk.Button(row, text="Перевести в fastboot", command=self.on_fastboot_mode).pack(side="left", padx=4)
         row2 = ttk.Frame(tab)
         row2.pack(anchor="w", pady=4)
         ttk.Button(row2, text="Перезагрузить телефон", command=lambda: self.on_reboot("")).pack(side="left", padx=4)
-        ttk.Button(row2, text="Перезагрузка в bootloader", command=lambda: self.on_reboot("bootloader")).pack(side="left", padx=4)
+        ttk.Button(row2, text="Перезагрузка в bootloader",
+                   command=lambda: self.on_reboot("bootloader")).pack(side="left", padx=4)
 
     # -- tab 2: unlock --------------------------------------------------------
 
     def _build_tab_unlock(self) -> None:
-        tab = self._tab("2. Разблокировка")
-        ttk.Label(tab, text="Разблокировка загрузчика (bootloader)", font=TITLE).pack(anchor="w")
+        tab = self._tab("  2. Разблокировка  ")
+        ttk.Label(tab, text="Разблокировка загрузчика (bootloader)",
+                  style="Title.TLabel").pack(anchor="w")
         self._hint(tab,
                    "Загрузчик (он же bootloader) — программа, которая запускает телефон. "
                    "Заводская блокировка не даёт ставить рут и свои прошивки. Разблокировка "
                    "снимает эту блокировку. ВАЖНО: при этом ВСЕ ДАННЫЕ с телефона стираются.")
         self._hint(tab,
                    "Слово «fastboot» — это просто служебный режим телефона, «разблокировать "
-                   "fastboot» не нужно. Кнопки ниже и так делают всё правильно: разблокируют "
-                   "именно загрузчик. Если производитель не разрешает разблокировку через "
-                   "fastboot, используйте большую кнопку — она работает в обход, почти на всех "
-                   "телефонах.")
-        big = ttk.Button(tab, text="  РАЗБЛОКИРОВАТЬ ЗАГРУЗЧИК (рекомендуется)  ",
-                         command=self.on_unlock_brom)
-        big.pack(anchor="w", pady=12, ipady=8)
+                   "fastboot» не нужно. Если производитель не разрешает разблокировку через "
+                   "fastboot, используйте большую кнопку — она работает почти на всех телефонах.")
+        ttk.Button(tab, text="  РАЗБЛОКИРОВАТЬ ЗАГРУЗЧИК  ",
+                   style="Green.TButton", command=self.on_unlock_brom).pack(anchor="w", pady=14)
         self._hint(tab,
                    "Для этой кнопки: выключите телефон, зажмите громкость (обычно «+») и "
                    "подключите кабель — программа увидит его и сделает всё сама.")
         ttk.Button(tab, text="Разблокировать через fastboot",
-                   command=self.on_unlock_fastboot).pack(anchor="w", pady=4)
-        self._hint(tab, "Этот способ — если телефон уже в режиме fastboot (кнопка на вкладке «1»).")
+                   command=self.on_unlock_fastboot).pack(anchor="w", pady=6)
 
     # -- tab 3: root ----------------------------------------------------------
 
     def _build_tab_root(self) -> None:
-        tab = self._tab("3. Рут")
-        ttk.Label(tab, text="Рут — полный доступ к телефону", font=TITLE).pack(anchor="w")
+        tab = self._tab("  3. Рут  ")
+        ttk.Label(tab, text="Рут — полный доступ к телефону", style="Title.TLabel").pack(anchor="w")
         self._hint(tab,
                    "Нажмите большую кнопку и просто следуйте подсказкам в журнале. "
                    "Программа сама найдёт телефон, сама всё скачает и прошьёт. "
@@ -154,14 +208,14 @@ class App:
         self._hint(tab,
                    "Мастер также разблокирует загрузчик — поэтому ВСЕ ДАННЫЕ БУДУТ СТЁРТЫ. "
                    "Это нормально и необходимо. Заряд телефона — желательно больше 50%.")
-        big = ttk.Button(tab, text="  ►  РУТИРОВАТЬ ТЕЛЕФОН (всё сделает сама)  ",
-                         command=self.on_oneclick_root)
-        big.pack(anchor="w", pady=12, ipady=8)
+        ttk.Button(tab, text="  ►  РУТИРОВАТЬ ТЕЛЕФОН (всё сделает сама)  ",
+                   style="Green.TButton", command=self.on_oneclick_root).pack(anchor="w", pady=14)
 
-        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=8)
-        ttk.Label(tab, text="По шагам (если хотите контролировать каждый шаг):", font=NORM).pack(anchor="w")
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Label(tab, text="По шагам (если хотите контролировать каждый шаг):",
+                  font=FONT).pack(anchor="w")
         row = ttk.Frame(tab)
-        row.pack(anchor="w", pady=6)
+        row.pack(anchor="w", pady=8)
         ttk.Button(row, text="Шаг 1: дамп boot", command=self.on_root_dump).pack(side="left", padx=4)
         ttk.Button(row, text="Шаг 2: патч Magisk", command=self.on_root_patch).pack(side="left", padx=4)
         ttk.Button(row, text="Шаг 3: прошивка", command=self.on_root_flash).pack(side="left", padx=4)
@@ -169,23 +223,62 @@ class App:
     # -- tab 4: flash & install ----------------------------------------------
 
     def _build_tab_flash(self) -> None:
-        tab = self._tab("4. Прошивка и установка")
-        ttk.Label(tab, text="Прошивка и служебные кнопки", font=TITLE).pack(anchor="w")
+        tab = self._tab("  4. Прошивка и установка  ")
+        ttk.Label(tab, text="Прошивка и служебные кнопки", style="Title.TLabel").pack(anchor="w")
         ttk.Button(tab, text="Прошить образ в раздел...", command=self.on_flash).pack(anchor="w", pady=6)
-        ttk.Button(tab, text="Перезагрузка в recovery", command=lambda: self.on_reboot("recovery")).pack(anchor="w", pady=2)
-        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=10)
-        ttk.Label(tab, text="Установка и загрузки:", font=NORM).pack(anchor="w")
+        ttk.Button(tab, text="Перезагрузка в recovery",
+                   command=lambda: self.on_reboot("recovery")).pack(anchor="w", pady=2)
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
+        ttk.Label(tab, text="Установка и загрузки:", font=FONT).pack(anchor="w")
         row = ttk.Frame(tab)
-        row.pack(anchor="w", pady=6)
+        row.pack(anchor="w", pady=8)
         ttk.Button(row, text="Установить движок mtkclient", command=self.on_setup).pack(side="left", padx=4)
         ttk.Button(row, text="Скачать Magisk APK", command=self.on_download_magisk).pack(side="left", padx=4)
         row2 = ttk.Frame(tab)
         row2.pack(anchor="w", pady=2)
-        ttk.Button(row2, text="Установить Magisk на телефон", command=self.on_install_magisk).pack(side="left", padx=4)
+        ttk.Button(row2, text="Установить Magisk на телефон",
+                   command=self.on_install_magisk).pack(side="left", padx=4)
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
+        ttk.Label(tab, text="Если программа больше не нужна:", font=FONT).pack(anchor="w")
+        ttk.Button(tab, text="  Удалить программу с компьютера  ",
+                   style="Red.TButton", command=self.on_uninstall).pack(anchor="w", pady=8)
         self._hint(tab,
-                   "Движок mtkclient и Magisk программа скачивает сама в папку данных. "
-                   "Кнопка «Установить Magisk на телефон» ставит Magisk на подключённый "
-                   "кабелем телефон через adb.")
+                   "Удаляется только папка программы. Папка данных с бэкапами "
+                   "(например D:\\mtkkit) останется нетронутой.")
+
+    # -- tab 5: phone security audit -------------------------------------------
+
+    def _build_tab_audit(self) -> None:
+        tab = self._tab("  5. Проверка телефона  ")
+        ttk.Label(tab, text="Поиск дыр в системе телефона (Android)",
+                  style="Title.TLabel").pack(anchor="w")
+        self._hint(tab,
+                   "Подключите телефон кабелем с включённой отладкой по USB (вкладка «1») "
+                   "и нажмите кнопку. Программа проверит обновления безопасности, защиту "
+                   "системы, шифрование, блокировку экрана и открытые доступы — и покажет "
+                   "простым языком, что исправить. Телефон только проверяется, ничего в нём "
+                   "не меняется.")
+        ttk.Button(tab, text="  ПРОВЕРИТЬ ТЕЛЕФОН НА ДЫРЫ  ",
+                   style="Green.TButton", command=self.on_phone_audit).pack(anchor="w", pady=12)
+        self.audit_summary = tk.StringVar(value="Проверка ещё не запускалась.")
+        ttk.Label(tab, textvariable=self.audit_summary, style="Status.TLabel",
+                  wraplength=780).pack(anchor="w", pady=(0, 8))
+
+        cols = ("status", "name", "detail", "advice")
+        self.audit_tree = ttk.Treeview(tab, columns=cols, show="headings", height=10)
+        self.audit_tree.heading("status", text="")
+        self.audit_tree.heading("name", text="Что проверено")
+        self.audit_tree.heading("detail", text="Результат")
+        self.audit_tree.heading("advice", text="Что делать")
+        self.audit_tree.column("status", width=50, anchor="center")
+        self.audit_tree.column("name", width=190)
+        self.audit_tree.column("detail", width=250)
+        self.audit_tree.column("advice", width=290, stretch=True)
+        self.audit_tree.tag_configure("ok", foreground=GREEN)
+        self.audit_tree.tag_configure("warn", foreground="#b26a00")
+        self.audit_tree.tag_configure("fail", foreground=RED)
+        self.audit_tree.tag_configure("info", foreground=GREY)
+        self.audit_tree.pack(fill="both", expand=True)
 
     # -- logging ------------------------------------------------------------
 
@@ -198,6 +291,9 @@ class App:
                 msg = self.q.get_nowait()
                 if isinstance(msg, str) and msg.startswith("__STATUS__"):
                     self._apply_status(msg[len("__STATUS__"):])
+                    continue
+                if isinstance(msg, tuple) and msg and msg[0] == "__AUDIT__":
+                    self._show_audit_results(msg[1])
                     continue
                 self.log_widget.configure(state="normal")
                 self.log_widget.insert(END, msg + "\n")
@@ -539,6 +635,74 @@ class App:
             rootflow.adb_install_magisk(on_line=self.q.put)
 
         self.run_bg("установка Magisk", work)
+
+    # -- phone security audit -------------------------------------------------
+
+    AUDIT_MARKS = {"ok": "✓", "warn": "!", "fail": "✗", "info": "i"}
+
+    def on_phone_audit(self) -> None:
+        def work():
+            from .adb import AdbError, try_adb
+
+            adb = try_adb()
+            if adb is None:
+                self.q.put("adb не найден — установите platform-tools (вкладка «1»).")
+                return
+            if not adb.is_ready():
+                self.q.put(f"Телефон не готов (adb: {adb.state()}). Включите его и "
+                           f"разрешите отладку по USB.")
+                return
+            try:
+                results = phoneaudit.run_audit(adb, progress=self.q.put)
+            except AdbError as exc:
+                self.q.put(f"ошибка adb: {exc}")
+                return
+            self.q.put(("__AUDIT__", results))
+
+        self.run_bg("проверка телефона на дыры", work)
+
+    def _show_audit_results(self, results) -> None:
+        for item in self.audit_tree.get_children():
+            self.audit_tree.delete(item)
+        for r in results:
+            mark = self.AUDIT_MARKS.get(r.status, "?")
+            self.audit_tree.insert("", END, tags=(r.status,),
+                                   values=(mark, r.name, r.detail, r.advice))
+        self.audit_summary.set(phoneaudit.summarize(results))
+
+    # -- uninstall -------------------------------------------------------------
+
+    def on_uninstall(self) -> None:
+        if selfdelete.installed_via_pip():
+            messagebox.showinfo(
+                "mtkkit",
+                "Программа установлена через pip. Удалите её командой:\n\n"
+                "pip uninstall mtkkit",
+            )
+            return
+        target = selfdelete.program_dir()
+        if not selfdelete.is_safe_program_dir(target):
+            messagebox.showerror(
+                "mtkkit",
+                f"Не могу удалить {target!r}: папка не похожа на программу mtkkit.\n"
+                "Удалите её вручную, если уверены.",
+            )
+            return
+        if not messagebox.askyesno(
+            "mtkkit",
+            f"Удалить программу mtkkit?\n\nБудет удалена папка:\n{target}\n\n"
+            "Папка данных с бэкапами (например D:\\mtkkit) останется.",
+        ):
+            return
+        if not messagebox.askyesno("mtkkit", "Точно удалить? Это действие необратимо."):
+            return
+        try:
+            script = selfdelete.schedule_delete(target)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("mtkkit", f"Не удалось запустить удаление: {exc}")
+            return
+        self.log_line(f"Удаление запущено (скрипт {script}). Программа закрывается...")
+        self.root.after(300, self.root.destroy)
 
 
 def run_gui(verbose: bool = False) -> int:
