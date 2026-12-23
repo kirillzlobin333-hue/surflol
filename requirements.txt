@@ -1,0 +1,13 @@
+# mtkkit core
+pyusb>=1.2
+pyserial>=3.5
+libusb-package>=1.0
+
+# движок mtkclient (BROM/DA-операции); сам mtkclient ставит `mtkkit setup`
+colorama
+pycryptodome
+pycryptodomex
+mfusepy
+capstone
+keystone-engine
+unicorn
