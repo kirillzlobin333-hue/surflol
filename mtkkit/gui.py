@@ -202,9 +202,10 @@ class App:
         ttk.Label(tab, text="Рут — полный доступ к телефону", style="Title.TLabel").pack(anchor="w")
         self._hint(tab,
                    "Нажмите большую кнопку и просто следуйте подсказкам в журнале. "
-                   "Программа сама найдёт телефон, сама всё скачает и прошьёт. "
-                   "От вас нужно только: когда попросит — подключить кабель в нужном "
-                   "режиме, и 3 раза нажать в приложении Magisk на экране телефона.")
+                   "Программа сама найдёт телефон, сама всё скачает, сама пропатчит "
+                   "образ (официальными средствами Magisk, через кабель — на телефоне "
+                   "нажимать ничего не нужно) и сама прошьёт. От вас нужно только: "
+                   "когда попросит — подключить кабель в нужном режиме (2-3 раза).")
         self._hint(tab,
                    "Мастер также разблокирует загрузчик — поэтому ВСЕ ДАННЫЕ БУДУТ СТЁРТЫ. "
                    "Это нормально и необходимо. Заряд телефона — желательно больше 50%.")
@@ -507,8 +508,9 @@ class App:
             "Программа сама: разблокирует загрузчик и рутирует телефон.\n"
             "ВСЕ ДАННЫЕ С ТЕЛЕФОНА БУДУТ СТЁРТЫ.\n\n"
             "От вас понадобится только:\n"
-            "• подключить кабель, когда программа попросит (2-3 раза);\n"
-            "• 3 раза нажать в приложении Magisk на экране телефона.\n\n"
+            "• подключать кабель, когда программа попросит (2-3 раза).\n"
+            "Патч Magisk программа сделает сама через кабель — на телефоне\n"
+            "нажимать ничего не нужно.\n\n"
             "Заряд телефона желателен больше 50%. Начать?",
         ):
             return
@@ -518,7 +520,7 @@ class App:
 
         self.run_bg("рут в один клик", work)
 
-    def _last_dump(self) -> str:
+    def _last_dump(self, kind: str = "boot") -> str:
         import glob
         import os
 
@@ -528,7 +530,7 @@ class App:
             base = config.workdir()
         except RuntimeError:
             return ""
-        files = sorted(glob.glob(os.path.join(base, "boot-stock-*.img")))
+        files = sorted(glob.glob(os.path.join(base, f"{kind}-stock-*.img")))
         return files[-1] if files else ""
 
     def on_root_dump(self) -> None:
@@ -565,7 +567,9 @@ class App:
             return
 
         def work():
-            patched = rootflow.adb_patch_phase(boot, on_line=self.q.put)
+            init_boot = self._last_dump("init_boot")
+            patched = rootflow.adb_patch_phase(boot, on_line=self.q.put,
+                                               init_boot_img=init_boot or None)
             self.q.put(f"ЗАПОМНИЛИ: {patched} — понадобится на шаге 3.")
 
         self.run_bg("рут, шаг 2: патч Magisk", work)
@@ -595,7 +599,16 @@ class App:
             return
 
         def work():
-            rootflow.brom_flash_patched(patched, on_line=self.q.put)
+            from . import config
+
+            try:
+                state = rootflow.load_state(config.workdir())
+            except RuntimeError:
+                state = {}
+            partition = state.get("patch_partition", "boot")
+            self.q.put(f"Раздел для прошивки: {partition}")
+            rootflow.brom_flash_patched(patched, on_line=self.q.put,
+                                        partition=partition)
 
         self.run_bg("рут, шаг 3: прошивка", work)
 

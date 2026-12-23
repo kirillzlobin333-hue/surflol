@@ -72,8 +72,12 @@ class OneClickRootTests(unittest.TestCase):
              mock.patch.object(rootflow, "wait_for_brom") as wfb, \
              mock.patch.object(rootflow, "wait_no_brom"), \
              mock.patch.object(rootflow, "wait_for_adb"), \
-             mock.patch.object(rootflow, "brom_dump_boot", return_value="boot.img") as dump, \
+             mock.patch.object(rootflow, "brom_dump_both",
+                               return_value={"boot": "boot.img",
+                                             "init_boot": "init_boot.img"}) as dump, \
              mock.patch.object(rootflow, "adb_patch_phase", return_value="patched.img") as patch, \
+             mock.patch.object(rootflow, "load_state",
+                               return_value={"patch_partition": "init_boot"}), \
              mock.patch.object(rootflow, "brom_flash_patched", return_value=0) as flash:
             rc = rootflow.oneclick_root(workdir="/tmp/x")
 
@@ -85,8 +89,9 @@ class OneClickRootTests(unittest.TestCase):
             ("reset",),
         ])
         dump.assert_called_once()
-        patch.assert_called_once()
-        flash.assert_called_once_with("patched.img", on_line=None)
+        patch.assert_called_once_with("boot.img", "/tmp/x", on_line=None,
+                                     init_boot_img="init_boot.img")
+        flash.assert_called_once_with("patched.img", on_line=None, partition="init_boot")
         self.assertEqual(wfb.call_count, 2)  # ждём BROM дважды: в начале и в конце
 
     def test_stops_when_seccfg_fails(self):
