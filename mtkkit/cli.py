@@ -111,7 +111,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="'disable', 'skip' или файл vbmeta")
     rt.add_argument("--both-slots", action="store_true")
     rt.add_argument("--no-reboot", action="store_true")
-    rt.add_argument("--workdir", default="mtkkit-backup", help="папка для бэкапов")
+    rt.add_argument("--workdir", default=None,
+                    help="папка для бэкапов (по умолчанию D:\\mtkkit на Windows "
+                         "с диском D, иначе ~/mtkkit)")
     rt.add_argument("--yes", action="store_true", help="без подтверждения")
     rt.add_argument("--via-brom", action="store_true",
                     help="сценарий через BROM-движок (дамп boot → Magisk → прошивка)")

@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 from typing import Callable, Optional
 
+from . import config
 from .fastboot import Fastboot, FastbootError
 
 log = logging.getLogger("mtkkit.rootflow")
@@ -170,12 +171,13 @@ def cmd_unlock_brom(assume_yes: bool = False, on_line: Optional[LineSink] = None
     return 0
 
 
-def brom_dump_boot(workdir: str = "mtkkit-backup",
+def brom_dump_boot(workdir: Optional[str] = None,
                    on_line: Optional[LineSink] = None) -> str:
     """Dump stock boot (+ vbmeta) via the engine. Returns the boot image path."""
     from .engine import require_engine
 
     engine = require_engine()
+    workdir = workdir or config.workdir()
     os.makedirs(workdir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     boot_path = os.path.join(workdir, f"boot-stock-{stamp}.img")
@@ -191,7 +193,7 @@ def brom_dump_boot(workdir: str = "mtkkit-backup",
     return boot_path
 
 
-def adb_patch_phase(boot_img: str, workdir: str = "mtkkit-backup",
+def adb_patch_phase(boot_img: str, workdir: Optional[str] = None,
                     on_line: Optional[LineSink] = None) -> str:
     """Guide the Magisk patch over adb and pull the patched image.
 
@@ -232,6 +234,7 @@ def adb_patch_phase(boot_img: str, workdir: str = "mtkkit-backup",
     if patched_remote is None:
         raise RuntimeError("magisk_patched-*.img так и не появился на телефоне")
 
+    workdir = workdir or config.workdir()
     os.makedirs(workdir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     local = os.path.join(workdir, f"boot-magisk-patched-{stamp}.img")
@@ -262,7 +265,7 @@ def brom_flash_patched(patched_img: str, on_line: Optional[LineSink] = None) -> 
     return 0
 
 
-def cmd_root_brom(workdir: str = "mtkkit-backup", assume_yes: bool = False,
+def cmd_root_brom(workdir: Optional[str] = None, assume_yes: bool = False,
                   on_line: Optional[LineSink] = None) -> int:
     """Interactive BROM root wizard (dump → Magisk patch over adb → flash)."""
     _say("=== Root через BROM (mtkclient + Magisk) ===", on_line)
@@ -346,7 +349,7 @@ Rooting flow (Magisk):
 
 def cmd_root(fb: Optional[Fastboot], boot_img: str, patched_img: Optional[str] = None,
              vbmeta: str = "skip", both_slots: bool = False,
-             no_reboot: bool = False, workdir: str = "mtkkit-backup",
+             no_reboot: bool = False, workdir: Optional[str] = None,
              assume_yes: bool = False, via_brom: bool = False,
              on_line: Optional[LineSink] = None) -> int:
     if via_brom:
@@ -362,6 +365,7 @@ def cmd_root(fb: Optional[Fastboot], boot_img: str, patched_img: Optional[str] =
 
     stock = _load_image(boot_img)
     suffix = fb.slot_suffix()
+    workdir = workdir or config.workdir()
     os.makedirs(workdir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
 

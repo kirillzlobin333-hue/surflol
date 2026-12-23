@@ -73,7 +73,11 @@ class App:
 
         mid = ttk.Frame(self.root, padding=(10, 2))
         mid.pack(fill="x")
-        ttk.Label(mid, text="Журнал:", font=("", 10, "bold")).pack(side="left")
+        ttk.Label(mid, text="Папка данных (бэкапы, загрузки):").pack(side="left")
+        self.workdir_var = tk.StringVar(value=self._current_workdir())
+        ttk.Label(mid, textvariable=self.workdir_var, foreground="#0055aa").pack(side="left", padx=6)
+        ttk.Button(mid, text="Выбрать папку...", command=self.on_choose_workdir).pack(side="left")
+        ttk.Label(mid, text="Журнал:", font=("", 10, "bold")).pack(side="right")
 
         body = ttk.Frame(self.root, padding=(10, 4))
         body.pack(fill="both", expand=True)
@@ -89,6 +93,32 @@ class App:
         ttk.Label(bottom, text="root-сценарий: шаг 1 (BROM) → шаг 2 (система + Magisk) "
                                "→ шаг 3 (BROM). Подробности — в README.",
                   foreground="#555").pack(side="left")
+
+    def _current_workdir(self) -> str:
+        from . import config
+
+        try:
+            return config.workdir()
+        except RuntimeError:
+            return "(не задана)"
+
+    def on_choose_workdir(self) -> None:
+        from . import config
+
+        initial = self._current_workdir()
+        path = filedialog.askdirectory(
+            title="Куда сохранять бэкапы и загрузки (лучше всего — диск D:)",
+            initialdir=initial if initial != "(не задана)" else None,
+        )
+        if not path:
+            return
+        try:
+            config.set_workdir(path)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("mtkkit", f"Не удалось выбрать папку: {exc}")
+            return
+        self.workdir_var.set(self._current_workdir())
+        self.log_line(f"Папка данных: {self._current_workdir()}")
 
     # -- logging ------------------------------------------------------------
 
@@ -285,7 +315,13 @@ class App:
         import glob
         import os
 
-        files = sorted(glob.glob(os.path.join("mtkkit-backup", "boot-stock-*.img")))
+        from . import config
+
+        try:
+            base = config.workdir()
+        except RuntimeError:
+            return ""
+        files = sorted(glob.glob(os.path.join(base, "boot-stock-*.img")))
         return files[-1] if files else ""
 
     def on_root_dump(self) -> None:
@@ -330,7 +366,13 @@ class App:
         import glob
         import os
 
-        patched_files = sorted(glob.glob(os.path.join("mtkkit-backup", "boot-magisk-patched-*.img")))
+        from . import config
+
+        try:
+            base = config.workdir()
+        except RuntimeError:
+            base = "mtkkit-backup"
+        patched_files = sorted(glob.glob(os.path.join(base, "boot-magisk-patched-*.img")))
         patched = patched_files[-1] if patched_files else ""
         if not patched:
             patched = filedialog.askopenfilename(title="Пропатченный boot-образ")
