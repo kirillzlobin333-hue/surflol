@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     fr.add_argument("args", nargs=argparse.REMAINDER, help="например: flashing unlock")
 
     # -- unlock -------------------------------------------------------------
-    u = sub.add_parser("unlock", help="разблокировать загрузчик (СТИРАЕТ ДАННЫЕ)")
+    u = sub.add_parser("unlock", help="разблокировать загрузчик/bootloader (СТИРАЕТ ДАННЫЕ)")
     u.add_argument("--yes", action="store_true", help="без подтверждения")
     u.add_argument("--via-brom", action="store_true",
                    help="через BROM-движок mtkclient (da seccfg unlock)")
@@ -104,6 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # -- root ---------------------------------------------------------------
     rt = sub.add_parser("root", help="рут через Magisk (автоматический сценарий)")
+    rt.add_argument("--auto", action="store_true",
+                    help="рут в один клик: разблокировка загрузчика + рут, "
+                         "программа сама ведёт по шагам")
     rt.add_argument("--boot", default=None,
                     help="стоковый boot.img (для fastboot-сценария)")
     rt.add_argument("--patched", default=None, help="пропатченный Magisk-образ")
@@ -313,6 +316,8 @@ def cmd_fastboot_mode(args) -> int:
 
 
 def cmd_root(args) -> int:
+    if args.auto:
+        return rootflow.oneclick_root(workdir=args.workdir)
     if not args.via_brom and not args.boot:
         print("для fastboot-сценария укажите --boot stock_boot.img")
         print("(для BROM-сценария используйте --via-brom)")

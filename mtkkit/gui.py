@@ -1,7 +1,12 @@
-"""Tkinter GUI for mtkkit: one-window orchestrator over mtkclient, adb, fastboot.
+"""Tkinter GUI for mtkkit — beginner-friendly version.
 
-Russian UI. Every heavy operation runs in a worker thread; the log pane is
-fed through a queue so the window never freezes.
+Big tabs («Подключение», «Разблокировка», «Рут», «Прошивка и установка»),
+one big green button per action and plain-Russian hints. All heavy work runs
+in worker threads; the journal pane is fed through a queue.
+
+The root wizard is fully automatic: it detects the phone in each mode by
+itself and only asks the user for physical actions (plug the cable, tap in
+Magisk).
 """
 
 from __future__ import annotations
@@ -10,8 +15,8 @@ import logging
 import queue
 import threading
 import traceback
-import webbrowser
 import tkinter as tk
+import webbrowser
 from tkinter import END, filedialog, messagebox, simpledialog, ttk
 
 from . import engine as engine_mod
@@ -21,7 +26,11 @@ from . import transport as T
 log = logging.getLogger("mtkkit.gui")
 
 MAGISK_URL = "https://github.com/topjohnwu/Magisk/releases/latest"
-PLATFORM_TOOLS_URL = "https://developer.android.com/tools/releases/platform-tools"
+
+BIG = ("", 12, "bold")
+NORM = ("", 10)
+HINT = ("", 9)
+TITLE = ("", 14, "bold")
 
 
 class App:
@@ -29,17 +38,14 @@ class App:
         self.root = root
         self.q: queue.Queue = queue.Queue()
         self.busy = False
-        root.title("mtkkit — инструменты для MediaTek")
-        root.minsize(760, 560)
+        root.title("mtkkit — разблокировка и рут для телефонов MediaTek")
+        root.minsize(820, 640)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
 
         self._build()
         self._poll_status()
         self._poll_log()
-        self.log_line("Добро пожаловать! Подключите телефон по USB.")
-        self.log_line("Движок mtkclient: " + (engine_mod.find_engine().name
-                                              if engine_mod.find_engine() else
-                                              "не установлен → нажмите «Установить движок»"))
+        self.log_line("Добро пожаловать! Начните со вкладки «1. Подключение».")
 
     # -- layout -------------------------------------------------------------
 
@@ -47,79 +53,139 @@ class App:
         top = ttk.Frame(self.root, padding=(10, 8))
         top.pack(fill="x")
         self.status_var = tk.StringVar(value="Проверяю подключение...")
-        ttk.Label(top, textvariable=self.status_var, font=("", 11, "bold")).pack(side="left")
+        ttk.Label(top, textvariable=self.status_var, font=NORM).pack(side="left")
         ttk.Button(top, text="Обновить", command=self._poll_status).pack(side="right")
 
-        grid = ttk.Frame(self.root, padding=(10, 4))
-        grid.pack(fill="x")
-        buttons = [
-            ("Инфо об устройстве", self.on_info),
-            ("Установить движок mtkclient", self.on_setup),
-            ("Режим fastboot", self.on_fastboot_mode),
-            ("Перезагрузка в систему", lambda: self.on_reboot("")),
-            ("Перезагрузка в bootloader", lambda: self.on_reboot("bootloader")),
-            ("Разблокировка (fastboot)", self.on_unlock_fastboot),
-            ("Разблокировка (BROM)", self.on_unlock_brom),
-            ("Прошить образ...", self.on_flash),
-            ("Рут: шаг 1 — дамп boot", self.on_root_dump),
-            ("Рут: шаг 2 — патч Magisk", self.on_root_patch),
-            ("Рут: шаг 3 — прошивка", self.on_root_flash),
-            ("Скачать Magisk APK", self.on_download_magisk),
-            ("Установить Magisk на телефон", self.on_install_magisk),
-        ]
-        for i, (label, cmd) in enumerate(buttons):
-            b = ttk.Button(grid, text=label, command=cmd)
-            b.grid(row=i // 3, column=i % 3, sticky="ew", padx=4, pady=4)
-            grid.columnconfigure(i % 3, weight=1)
-
-        mid = ttk.Frame(self.root, padding=(10, 2))
-        mid.pack(fill="x")
-        ttk.Label(mid, text="Папка данных (бэкапы, загрузки):").pack(side="left")
+        workrow = ttk.Frame(self.root, padding=(10, 0))
+        workrow.pack(fill="x")
+        ttk.Label(workrow, text="Папка данных (бэкапы, загрузки):", font=HINT).pack(side="left")
         self.workdir_var = tk.StringVar(value=self._current_workdir())
-        ttk.Label(mid, textvariable=self.workdir_var, foreground="#0055aa").pack(side="left", padx=6)
-        ttk.Button(mid, text="Выбрать папку...", command=self.on_choose_workdir).pack(side="left")
-        ttk.Label(mid, text="Журнал:", font=("", 10, "bold")).pack(side="right")
+        ttk.Label(workrow, textvariable=self.workdir_var, foreground="#0055aa", font=HINT).pack(side="left", padx=6)
+        ttk.Button(workrow, text="Выбрать папку...", command=self.on_choose_workdir).pack(side="left")
 
-        body = ttk.Frame(self.root, padding=(10, 4))
-        body.pack(fill="both", expand=True)
-        self.log_widget = tk.Text(body, height=18, wrap="word",
-                                state="disabled", font=("Consolas", 9))
-        scroll = ttk.Scrollbar(body, command=self.log_widget.yview)
+        self.nb = ttk.Notebook(self.root)
+        self.nb.pack(fill="both", expand=True, padx=10, pady=8)
+        self._build_tab_connect()
+        self._build_tab_unlock()
+        self._build_tab_root()
+        self._build_tab_flash()
+
+        bottom = ttk.Frame(self.root, padding=(10, 4))
+        bottom.pack(fill="both", expand=False)
+        ttk.Label(bottom, text="Журнал (что делает программа):", font=NORM).pack(anchor="w")
+        logframe = ttk.Frame(bottom)
+        logframe.pack(fill="both", expand=True)
+        self.log_widget = tk.Text(logframe, height=10, wrap="word",
+                                  state="disabled", font=("Consolas", 9))
+        scroll = ttk.Scrollbar(logframe, command=self.log_widget.yview)
         self.log_widget.configure(yscrollcommand=scroll.set)
         self.log_widget.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
-        bottom = ttk.Frame(self.root, padding=(10, 6))
-        bottom.pack(fill="x")
-        ttk.Label(bottom, text="root-сценарий: шаг 1 (BROM) → шаг 2 (система + Magisk) "
-                               "→ шаг 3 (BROM). Подробности — в README.",
-                  foreground="#555").pack(side="left")
+    def _tab(self, title: str) -> ttk.Frame:
+        frame = ttk.Frame(self.nb, padding=16)
+        self.nb.add(frame, text=title)
+        return frame
 
-    def _current_workdir(self) -> str:
-        from . import config
+    def _hint(self, parent, text: str) -> None:
+        ttk.Label(parent, text=text, font=HINT, foreground="#444",
+                  wraplength=740, justify="left").pack(anchor="w", pady=(6, 2))
 
-        try:
-            return config.workdir()
-        except RuntimeError:
-            return "(не задана)"
+    # -- tab 1: connection ----------------------------------------------------
 
-    def on_choose_workdir(self) -> None:
-        from . import config
+    def _build_tab_connect(self) -> None:
+        tab = self._tab("1. Подключение")
+        ttk.Label(tab, text="Шаг 1. Подключите телефон к компьютеру", font=TITLE).pack(anchor="w")
+        ttk.Label(tab, textvariable=self.status_var, font=BIG, foreground="#0055aa",
+                  wraplength=740).pack(anchor="w", pady=6)
+        self._hint(tab,
+                   "Обычный способ: включите телефон и включите «Отладку по USB» "
+                   "(Настройки → О телефоне → 7 раз нажмите «Номер сборки» → появится "
+                   "меню «Для разработчиков» → «Отладка по USB»). Подключите кабель и "
+                   "разрешите отладку на экране телефона.")
+        self._hint(tab,
+                   "Для разблокировки и рута чаще нужен режим BROM: выключите телефон, "
+                   "зажмите и держите кнопку громкости (обычно «+») и подключите кабель. "
+                   "Программа сама увидит телефон.")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=10)
+        ttk.Button(row, text="Что за телефон? (инфо)", command=self.on_info).pack(side="left", padx=4)
+        ttk.Button(row, text="Перевести в fastboot", command=self.on_fastboot_mode).pack(side="left", padx=4)
+        row2 = ttk.Frame(tab)
+        row2.pack(anchor="w", pady=4)
+        ttk.Button(row2, text="Перезагрузить телефон", command=lambda: self.on_reboot("")).pack(side="left", padx=4)
+        ttk.Button(row2, text="Перезагрузка в bootloader", command=lambda: self.on_reboot("bootloader")).pack(side="left", padx=4)
 
-        initial = self._current_workdir()
-        path = filedialog.askdirectory(
-            title="Куда сохранять бэкапы и загрузки (лучше всего — диск D:)",
-            initialdir=initial if initial != "(не задана)" else None,
-        )
-        if not path:
-            return
-        try:
-            config.set_workdir(path)
-        except (OSError, ValueError) as exc:
-            messagebox.showerror("mtkkit", f"Не удалось выбрать папку: {exc}")
-            return
-        self.workdir_var.set(self._current_workdir())
-        self.log_line(f"Папка данных: {self._current_workdir()}")
+    # -- tab 2: unlock --------------------------------------------------------
+
+    def _build_tab_unlock(self) -> None:
+        tab = self._tab("2. Разблокировка")
+        ttk.Label(tab, text="Разблокировка загрузчика (bootloader)", font=TITLE).pack(anchor="w")
+        self._hint(tab,
+                   "Загрузчик (он же bootloader) — программа, которая запускает телефон. "
+                   "Заводская блокировка не даёт ставить рут и свои прошивки. Разблокировка "
+                   "снимает эту блокировку. ВАЖНО: при этом ВСЕ ДАННЫЕ с телефона стираются.")
+        self._hint(tab,
+                   "Слово «fastboot» — это просто служебный режим телефона, «разблокировать "
+                   "fastboot» не нужно. Кнопки ниже и так делают всё правильно: разблокируют "
+                   "именно загрузчик. Если производитель не разрешает разблокировку через "
+                   "fastboot, используйте большую кнопку — она работает в обход, почти на всех "
+                   "телефонах.")
+        big = ttk.Button(tab, text="  РАЗБЛОКИРОВАТЬ ЗАГРУЗЧИК (рекомендуется)  ",
+                         command=self.on_unlock_brom)
+        big.pack(anchor="w", pady=12, ipady=8)
+        self._hint(tab,
+                   "Для этой кнопки: выключите телефон, зажмите громкость (обычно «+») и "
+                   "подключите кабель — программа увидит его и сделает всё сама.")
+        ttk.Button(tab, text="Разблокировать через fastboot",
+                   command=self.on_unlock_fastboot).pack(anchor="w", pady=4)
+        self._hint(tab, "Этот способ — если телефон уже в режиме fastboot (кнопка на вкладке «1»).")
+
+    # -- tab 3: root ----------------------------------------------------------
+
+    def _build_tab_root(self) -> None:
+        tab = self._tab("3. Рут")
+        ttk.Label(tab, text="Рут — полный доступ к телефону", font=TITLE).pack(anchor="w")
+        self._hint(tab,
+                   "Нажмите большую кнопку и просто следуйте подсказкам в журнале. "
+                   "Программа сама найдёт телефон, сама всё скачает и прошьёт. "
+                   "От вас нужно только: когда попросит — подключить кабель в нужном "
+                   "режиме, и 3 раза нажать в приложении Magisk на экране телефона.")
+        self._hint(tab,
+                   "Мастер также разблокирует загрузчик — поэтому ВСЕ ДАННЫЕ БУДУТ СТЁРТЫ. "
+                   "Это нормально и необходимо. Заряд телефона — желательно больше 50%.")
+        big = ttk.Button(tab, text="  ►  РУТИРОВАТЬ ТЕЛЕФОН (всё сделает сама)  ",
+                         command=self.on_oneclick_root)
+        big.pack(anchor="w", pady=12, ipady=8)
+
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=8)
+        ttk.Label(tab, text="По шагам (если хотите контролировать каждый шаг):", font=NORM).pack(anchor="w")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=6)
+        ttk.Button(row, text="Шаг 1: дамп boot", command=self.on_root_dump).pack(side="left", padx=4)
+        ttk.Button(row, text="Шаг 2: патч Magisk", command=self.on_root_patch).pack(side="left", padx=4)
+        ttk.Button(row, text="Шаг 3: прошивка", command=self.on_root_flash).pack(side="left", padx=4)
+
+    # -- tab 4: flash & install ----------------------------------------------
+
+    def _build_tab_flash(self) -> None:
+        tab = self._tab("4. Прошивка и установка")
+        ttk.Label(tab, text="Прошивка и служебные кнопки", font=TITLE).pack(anchor="w")
+        ttk.Button(tab, text="Прошить образ в раздел...", command=self.on_flash).pack(anchor="w", pady=6)
+        ttk.Button(tab, text="Перезагрузка в recovery", command=lambda: self.on_reboot("recovery")).pack(anchor="w", pady=2)
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Label(tab, text="Установка и загрузки:", font=NORM).pack(anchor="w")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=6)
+        ttk.Button(row, text="Установить движок mtkclient", command=self.on_setup).pack(side="left", padx=4)
+        ttk.Button(row, text="Скачать Magisk APK", command=self.on_download_magisk).pack(side="left", padx=4)
+        row2 = ttk.Frame(tab)
+        row2.pack(anchor="w", pady=2)
+        ttk.Button(row2, text="Установить Magisk на телефон", command=self.on_install_magisk).pack(side="left", padx=4)
+        self._hint(tab,
+                   "Движок mtkclient и Magisk программа скачивает сама в папку данных. "
+                   "Кнопка «Установить Magisk на телефон» ставит Magisk на подключённый "
+                   "кабелем телефон через adb.")
 
     # -- logging ------------------------------------------------------------
 
@@ -170,6 +236,32 @@ class App:
     def _apply_status(self, text: str) -> None:
         self.status_var.set(text)
 
+    def _current_workdir(self) -> str:
+        from . import config
+
+        try:
+            return config.workdir()
+        except RuntimeError:
+            return "(не задана)"
+
+    def on_choose_workdir(self) -> None:
+        from . import config
+
+        initial = self._current_workdir()
+        path = filedialog.askdirectory(
+            title="Куда сохранять бэкапы и загрузки (лучше всего — диск D:)",
+            initialdir=initial if initial != "(не задана)" else None,
+        )
+        if not path:
+            return
+        try:
+            config.set_workdir(path)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("mtkkit", f"Не удалось выбрать папку: {exc}")
+            return
+        self.workdir_var.set(self._current_workdir())
+        self.log_line(f"Папка данных: {self._current_workdir()}")
+
     # -- worker helper ------------------------------------------------------
 
     def run_bg(self, title: str, fn) -> None:
@@ -195,41 +287,6 @@ class App:
 
     def on_setup(self) -> None:
         self.run_bg("установка движка", lambda: engine_mod.setup())
-
-    def on_download_magisk(self) -> None:
-        def work():
-            from .downloader import DownloadError, download_magisk
-
-            last = [-1]
-
-            def progress(got, total):
-                pct = int(got * 100 / total) if total else 0
-                if pct != last[0] and pct % 10 == 0:
-                    self.q.put(f"загрузка Magisk: {pct}%")
-                    last[0] = pct
-
-            try:
-                path = download_magisk(progress=progress, force=True)
-                self.q.put(f"Magisk APK скачан: {path}")
-            except DownloadError as exc:
-                self.q.put(f"ошибка загрузки: {exc}")
-                self.q.put("открываю страницу Magisk в браузере как запасной вариант ...")
-                webbrowser.open(MAGISK_URL)
-
-        self.run_bg("загрузка Magisk", work)
-
-    def on_install_magisk(self) -> None:
-        if not messagebox.askyesno(
-            "mtkkit",
-            "Установить Magisk APK на телефон через adb?\n"
-            "Телефон должен быть включён, с разрешённой отладкой по USB.",
-        ):
-            return
-
-        def work():
-            rootflow.adb_install_magisk(on_line=self.q.put)
-
-        self.run_bg("установка Magisk", work)
 
     def on_info(self) -> None:
         def work():
@@ -262,12 +319,12 @@ class App:
                 adb.reboot("bootloader")
                 self.q.put("adb reboot bootloader отправлен")
                 return
-            self.q.put("Нет движка mtkclient и adb — установите движок (кнопка сверху).")
+            self.q.put("Нет движка mtkclient и adb — установите движок (вкладка «4»).")
 
         self.run_bg("переход в fastboot", work)
 
     def on_reboot(self, target: str) -> None:
-        if not messagebox.askyesno("mtkkit", f"Перезагрузить устройство{(' → ' + target) if target else ''}?"):
+        if not messagebox.askyesno("mtkkit", f"Перезагрузить телефон{(' → ' + target) if target else ''}?"):
             return
 
         def work():
@@ -300,14 +357,14 @@ class App:
             with open_fastboot() as fb:
                 rootflow.cmd_unlock(fb, assume_yes=True, on_line=self.q.put)
 
-        self.run_bg("разблокировка (fastboot)", work)
+        self.run_bg("разблокировка загрузчика (fastboot)", work)
 
     def on_unlock_brom(self) -> None:
         if not messagebox.askyesno(
             "mtkkit",
-            "ВНИМАНИЕ: разблокировка через BROM СТИРАЕТ ВСЕ ДАННЫЕ\n"
-            "(userdata, metadata, cache) и отключает verity.\n\n"
-            "Телефон должен быть выключен и подключён в BROM.\n"
+            "ВНИМАНИЕ: разблокировка загрузчика СТИРАЕТ ВСЕ ДАННЫЕ\n"
+            "(фото, приложения, аккаунты) — это необходимо и нормально.\n\n"
+            "Выключите телефон, зажмите кнопку громкости и подключите кабель.\n"
             "Продолжить?",
         ):
             return
@@ -315,7 +372,7 @@ class App:
         def work():
             rootflow.cmd_unlock_brom(assume_yes=True, on_line=self.q.put)
 
-        self.run_bg("разблокировка (BROM)", work)
+        self.run_bg("разблокировка загрузчика", work)
 
     def on_flash(self) -> None:
         path = filedialog.askopenfilename(
@@ -347,6 +404,24 @@ class App:
 
     # -- root wizard --------------------------------------------------------
 
+    def on_oneclick_root(self) -> None:
+        if not messagebox.askyesno(
+            "mtkkit",
+            "РУТ В ОДИН КЛИК\n\n"
+            "Программа сама: разблокирует загрузчик и рутирует телефон.\n"
+            "ВСЕ ДАННЫЕ С ТЕЛЕФОНА БУДУТ СТЁРТЫ.\n\n"
+            "От вас понадобится только:\n"
+            "• подключить кабель, когда программа попросит (2-3 раза);\n"
+            "• 3 раза нажать в приложении Magisk на экране телефона.\n\n"
+            "Заряд телефона желателен больше 50%. Начать?",
+        ):
+            return
+
+        def work():
+            rootflow.oneclick_root(on_line=self.q.put)
+
+        self.run_bg("рут в один клик", work)
+
     def _last_dump(self) -> str:
         import glob
         import os
@@ -364,7 +439,7 @@ class App:
         if not messagebox.askyesno(
             "mtkkit",
             "Шаг 1: дамп стокового boot через BROM.\n"
-            "Телефон должен быть ВЫКЛЮЧЕН и подключён по USB (BROM).\n"
+            "Телефон должен быть ВЫКЛЮЧЕН и подключён по USB (зажата громкость).\n"
             "Продолжить?",
         ):
             return
@@ -385,7 +460,7 @@ class App:
             "Шаг 2: патч через Magisk.\n"
             "1) Включите телефон и разрешите adb.\n"
             "2) Magisk скачан программой в папку данных — установите его "
-            "кнопкой «Установить Magisk на телефон».\n"
+            "кнопкой «Установить Magisk на телефон» (вкладка «4»).\n"
             "3) Magisk → Установка → Выбрать и пропатчить файл → boot.img "
             "из /sdcard/Download.\n\n"
             "Когда начнёте патч — нажмите Да, программа сама дождётся "
@@ -427,6 +502,43 @@ class App:
             rootflow.brom_flash_patched(patched, on_line=self.q.put)
 
         self.run_bg("рут, шаг 3: прошивка", work)
+
+    # -- magisk --------------------------------------------------------------
+
+    def on_download_magisk(self) -> None:
+        def work():
+            from .downloader import DownloadError, download_magisk
+
+            last = [-1]
+
+            def progress(got, total):
+                pct = int(got * 100 / total) if total else 0
+                if pct != last[0] and pct % 10 == 0:
+                    self.q.put(f"загрузка Magisk: {pct}%")
+                    last[0] = pct
+
+            try:
+                path = download_magisk(progress=progress, force=True)
+                self.q.put(f"Magisk APK скачан: {path}")
+            except DownloadError as exc:
+                self.q.put(f"ошибка загрузки: {exc}")
+                self.q.put("открываю страницу Magisk в браузере как запасной вариант ...")
+                webbrowser.open(MAGISK_URL)
+
+        self.run_bg("загрузка Magisk", work)
+
+    def on_install_magisk(self) -> None:
+        if not messagebox.askyesno(
+            "mtkkit",
+            "Установить Magisk APK на телефон через adb?\n"
+            "Телефон должен быть включён, с разрешённой отладкой по USB.",
+        ):
+            return
+
+        def work():
+            rootflow.adb_install_magisk(on_line=self.q.put)
+
+        self.run_bg("установка Magisk", work)
 
 
 def run_gui(verbose: bool = False) -> int:

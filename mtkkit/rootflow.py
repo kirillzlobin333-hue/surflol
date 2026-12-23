@@ -527,3 +527,131 @@ def _try_quick_info(key: str) -> None:
             print(f"    {info.soc}, hwver {info.hwver:#x}, swver {info.swver:#x}")
     except (PreloaderError, OSError) as exc:
         print(f"    (identification skipped: {exc})")
+
+
+# ---------------------------------------------------------------------------
+# One-click ("для чайника") flow: wait helpers + full auto root
+# ---------------------------------------------------------------------------
+
+
+def wait_for_brom(timeout_s: float = 300.0, on_line: Optional[LineSink] = None) -> None:
+    """Block until a device in BROM/preloader mode shows up on USB."""
+    from . import transport as T
+
+    deadline = time.monotonic() + timeout_s
+    last_msg = 0.0
+    while time.monotonic() < deadline:
+        try:
+            candidates = T.scan()
+        except Exception:
+            candidates = []
+        for cand in candidates:
+            if cand.mode in ("brom", "preloader"):
+                _say(f"Телефон найден: {cand.describe()}", on_line)
+                return
+        now = time.monotonic()
+        if now - last_msg >= 5:
+            _say("жду телефон в режиме BROM ...", on_line)
+            last_msg = now
+        time.sleep(1)
+    raise RuntimeError(
+        "телефон так и не подключился в режиме BROM. "
+        "Выключите его, зажмите кнопку громкости (обычно «+») и подключите кабель."
+    )
+
+
+def wait_no_brom(timeout_s: float = 30.0, on_line: Optional[LineSink] = None) -> None:
+    """Block until no BROM/preloader device is connected (device rebooted)."""
+    from . import transport as T
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            candidates = T.scan()
+        except Exception:
+            candidates = []
+        if not any(c.mode in ("brom", "preloader") for c in candidates):
+            return
+        time.sleep(1)
+
+
+def wait_for_adb(timeout_s: float = 300.0, on_line: Optional[LineSink] = None):
+    """Block until the phone is available over adb (with friendly hints)."""
+    from .adb import try_adb
+
+    deadline = time.monotonic() + timeout_s
+    last_msg = 0.0
+    while time.monotonic() < deadline:
+        adb = try_adb()
+        if adb is not None:
+            try:
+                state = adb.state()
+            except Exception:
+                state = "none"
+            if state == "device":
+                _say("Телефон на связи через adb.", on_line)
+                return adb
+            if state == "unauthorized":
+                _say("На экране телефона появится запрос «Разрешить отладку по USB?» — нажмите «Разрешить».",
+                     on_line)
+                last_msg = time.monotonic()
+        now = time.monotonic()
+        if now - last_msg >= 10:
+            _say("жду, пока телефон загрузится и разрешит отладку ...", on_line)
+            last_msg = now
+        time.sleep(2)
+    raise RuntimeError(
+        "телефон не вышел на связь через adb. Включите «Отладку по USB» "
+        "в настройках разработчика и подключите кабель."
+    )
+
+
+def oneclick_root(workdir: Optional[str] = None, on_line: Optional[LineSink] = None) -> int:
+    """Full automatic flow for beginners: unlock bootloader + root.
+
+    The user only performs physical actions when asked (plug the cable in
+    BROM mode, tap three times in Magisk). Everything else is automatic.
+    """
+    from .engine import require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+
+    _say("=== АВТОМАТ: разблокировка загрузчика + рут ===", on_line)
+    _say("ВНИМАНИЕ: все данные с телефона будут стёрты — это нормально", on_line)
+    _say("при разблокировке загрузчика.", on_line)
+    _say("", on_line)
+    _say("ШАГ 1 из 3. Выключите телефон. Зажмите и держите кнопку громкости", on_line)
+    _say("(обычно «громкость +», на некоторых моделях «−») и подключите кабель.", on_line)
+    _say("Всё остальное программа сделает сама — просто ждите.", on_line)
+    wait_for_brom(on_line=on_line)
+
+    _say("", on_line)
+    _say("Разблокирую загрузчик ...", on_line)
+    if engine.seccfg("unlock", on_line=on_line) != 0:
+        _say("Не получилось: производитель закрыл разблокировку на этой модели.", on_line)
+        _say("Тогда поможет только сервисный центр / официальная разблокировка.", on_line)
+        return 2
+    engine.erase(BROM_WIPE_PARTITIONS, on_line=on_line)
+    engine.vbmeta_disable(on_line=on_line)
+
+    _say("Сохраняю копию стокового boot (на случай отката) ...", on_line)
+    boot_img = brom_dump_boot(workdir, on_line=on_line)
+
+    _say("Перезагружаю телефон ...", on_line)
+    engine.reset(on_line=on_line)
+    wait_no_brom(on_line=on_line)
+
+    _say("", on_line)
+    _say("ШАГ 2 из 3. Телефон включается. Разблокируйте экран и, если спросит,", on_line)
+    _say("разрешите «Отладку по USB» (галочка + «Разрешить»).", on_line)
+    wait_for_adb(on_line=on_line)
+
+    patched = adb_patch_phase(boot_img, workdir, on_line=on_line)
+
+    _say("", on_line)
+    _say("ШАГ 3 из 3. Выключите телефон, снова зажмите громкость и подключите", on_line)
+    _say("кабель к ПК.", on_line)
+    wait_for_brom(on_line=on_line)
+
+    return brom_flash_patched(patched, on_line=on_line)
