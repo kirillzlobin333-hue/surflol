@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""mtkkit launcher: prepares the environment and starts the program.
+"""surflol launcher: prepares the environment and starts the program.
 
-Used by mtkkit.exe / run.bat / ЗАПУСТИТЬ.bat (Windows) and run.sh
+Used by surflol.exe / run.bat / ЗАПУСТИТЬ.bat (Windows) and run.sh
 (Linux/macOS).  Everything is written in plain Russian because this is
 the very first thing a beginner sees.
 """
@@ -54,8 +54,8 @@ def main():
     if "\\appdata\\local\\temp\\" in low:
         die("Похоже, программа запущена ПРЯМО ИЗ АРХИВА.\n"
             "    Сначала полностью распакуйте архив: правой кнопкой по архиву -\n"
-            "    «Извлечь всё» - в любую папку, например D:\\mtkkit-prog,\n"
-            "    и запускайте mtkkit.exe уже оттуда.")
+            "    «Извлечь всё» - в любую папку, например D:\\surflol-prog,\n"
+            "    и запускайте surflol.exe уже оттуда.")
 
     say("[i] Python %s (%s)" % (sys.version.split()[0], sys.executable))
 
@@ -89,12 +89,12 @@ def main():
     subprocess.call([venv_py, "-m", "mtkkit", "update", "--auto"])
 
     # 5) run the program itself
-    say("[i] Запускаю программу...")
+    say("[i] Запускаю surflol...")
     rc = subprocess.call([venv_py, "-m", "mtkkit", "gui"])
     if rc != 0:
         say()
         say("[!] Программа завершилась с ошибкой (код %d)." % rc)
-        say("    Пришлите мне файлы mtkkit-launch.log и mtkkit.log - по ним")
+        say("    Пришлите мне файлы surflol-launch.log и surflol.log - по ним")
         say("    сразу видно причину.")
     return rc
 
