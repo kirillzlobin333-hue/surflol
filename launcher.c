@@ -1,5 +1,5 @@
 /*
- * mtkkit.exe - native Windows launcher for mtkkit.
+ * surflol.exe - native Windows launcher for surflol (mtkkit inside).
  *
  * Double-click friendly: no .bat parsing quirks, the window never closes
  * silently - whenever something is wrong a clear Russian MessageBox is
@@ -7,7 +7,7 @@
  *
  * Build command (cross-compiled from Linux with the zig toolchain):
  *   python -m ziglang cc -target x86_64-windows-gnu -O2 -s -static \
- *       -o mtkkit.exe launcher.c -luser32
+ *       -o surflol.exe launcher.c launcher.res -luser32
  */
 #include <windows.h>
 #include <stdio.h>
@@ -48,7 +48,7 @@ static void fail_box(const char *utf8_msg) {
         wchar_t *wide = (wchar_t *)malloc((size_t)wl * sizeof(wchar_t));
         if (wide) {
             MultiByteToWideChar(CP_UTF8, 0, utf8_msg, -1, wide, wl);
-            MessageBoxW(NULL, wide, L"mtkkit", MB_OK | MB_ICONWARNING);
+            MessageBoxW(NULL, wide, L"surflol", MB_OK | MB_ICONWARNING);
             free(wide);
         }
     }
@@ -178,18 +178,24 @@ int main(void) {
     }
     SetCurrentDirectoryA(exedir);
 
-    snprintf(logpath, sizeof(logpath), "%s\\mtkkit-launch.log", exedir);
+    snprintf(logpath, sizeof(logpath), "%s\\surflol-launch.log", exedir);
     g_log = fopen(logpath, "a");
-    logf_("============ mtkkit.exe start ============");
+    logf_("============ surflol.exe start ============");
 
     apply_pending_update(exedir, exename);
+    if (lstrcmpiA(exename, "surflol.exe") == 0 && file_exists("mtkkit.exe")) {
+        if (DeleteFileA("mtkkit.exe"))
+            logf_("[i] removed stale mtkkit.exe from the old version");
+        else
+            logf_("[i] mtkkit.exe is in use - it can be deleted later");
+    }
 
     if (!file_exists("launch.py")) {
-        fail_box("Файлы программы не найдены рядом с mtkkit.exe.\n\n"
+        fail_box("Файлы программы не найдены рядом с surflol.exe.\n\n"
                  "Похоже, вы запустили программу ПРЯМО ИЗ АРХИВА.\n"
                  "Сначала полностью РАСПАКУЙТЕ архив: правой кнопкой\n"
                  "по архиву - \"Извлечь всё\" - в любую папку, например\n"
-                 "D:\\mtkkit-prog, и запускайте mtkkit.exe уже оттуда.");
+                 "D:\\surflol-prog, и запускайте surflol.exe уже оттуда.");
     }
 
     printf("[i] Ищу Python...\n");
@@ -207,7 +213,7 @@ int main(void) {
 
     snprintf(cmd, sizeof(cmd), "%s launch.py", pycmd);
     logf_("[i] running: %s", cmd);
-    printf("[i] Запускаю mtkkit...\n\n");
+    printf("[i] Запускаю surflol...\n\n");
     if (!run_wait(cmd, &code)) {
         fail_box("Не удалось запустить Python.\n\n"
                  "Попробуйте переустановить Python с https://python.org");
@@ -218,7 +224,7 @@ int main(void) {
         printf("    Пришлите мне файл mtkkit-launch.log из этой папки -\n");
         printf("    по нему сразу видно причину.\n");
     }
-    logf_("============ mtkkit.exe end ============");
+    logf_("============ surflol.exe end ============");
     if (g_log) fclose(g_log);
     pause_exit((int)code);
     return (int)code;

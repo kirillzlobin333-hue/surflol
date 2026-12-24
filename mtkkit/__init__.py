@@ -1,4 +1,4 @@
-"""mtkkit — toolkit for MediaTek (MTK) Android devices.
+"""surflol — toolkit for MediaTek (MTK) Android devices (package: mtkkit).
 
 Provides:
   * BROM/preloader protocol client (chip identification, memory access)
@@ -8,4 +8,4 @@ Provides:
 Use only on devices you own or are explicitly authorized to service.
 """
 
-__version__ = "0.5.3"
+__version__ = "0.6.0"

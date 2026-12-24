@@ -26,9 +26,10 @@ USER_AGENT = "mtkkit-updater"
 #: replaced in place on update
 PROGRAM_FILES = ("README.md", "requirements.txt", "pyproject.toml", "launch.py")
 PROGRAM_DIRS = ("mtkkit",)
-#: launchers are replaced via *.new files (they may be in use while running;
-#: mtkkit.exe swaps its own *.new file in on the next start)
-LAUNCHERS = ("run.bat", "run.sh", "mtkkit.exe")
+#: launchers are replaced via *.new files when they already exist (they may
+#: be in use while running; surflol.exe swaps its own *.new file in on the
+#: next start). A launcher that does not exist yet is copied directly.
+LAUNCHERS = ("run.bat", "run.sh", "surflol.exe")
 #: never touched by the updater
 PROTECTED = (".venv", "venv", "engine", "mtkkit.json", "mtkkit-backup", "logs")
 
@@ -179,14 +180,20 @@ def apply_update(on_line: Optional[Progress] = None) -> bool:
         for name in LAUNCHERS:
             s = os.path.join(src, name)
             d = os.path.join(target, name)
-            if os.path.isfile(s):
-                same = os.path.isfile(d) and \
-                    open(d, "rb").read() == open(s, "rb").read()
-                if not same:
-                    # a running cmd.exe may hold run.bat — write .new instead
-                    shutil.copy2(s, d + ".new")
-                    say(f"  {name}: новая версия сохранена как {name}.new "
-                        f"(применится при следующем запуске)")
+            if not os.path.isfile(s):
+                continue
+            if not os.path.isfile(d):
+                # new file - nothing can hold it, copy directly
+                shutil.copy2(s, d)
+                updated += 1
+                say(f"  {name}: добавлен")
+                continue
+            same = open(d, "rb").read() == open(s, "rb").read()
+            if not same:
+                # a running cmd.exe/exe may hold the file - write .new instead
+                shutil.copy2(s, d + ".new")
+                say(f"  {name}: новая версия сохранена как {name}.new "
+                    f"(применится при следующем запуске)")
 
         say(f"Обновлено файлов: {updated}")
         return updated > 0

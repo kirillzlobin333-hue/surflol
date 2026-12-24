@@ -6,7 +6,7 @@ History of bugs these tests protect against:
 2) run.bat contained non-ASCII (UTF-8 Cyrillic) bytes and 'chcp 65001' -
    on some Windows versions that makes cmd.exe abort the batch instantly.
    Now both .bat files are strictly ASCII + CRLF, and all Russian text
-   lives in mtkkit.exe / launch.py, where encodings are fully controlled.
+   lives in surflol.exe / launch.py, where encodings are fully controlled.
 """
 
 import os
@@ -43,19 +43,29 @@ class LauncherTests(unittest.TestCase):
 
     def test_run_bat_delegates_to_exe(self):
         data = read_bytes("run.bat")
-        self.assertIn(b"mtkkit.exe", data)
+        self.assertIn(b"surflol.exe", data)
         self.assertIn(b"launch.py", data)
         self.assertIn(b"pause", data, "the window must never close silently")
 
-    def test_mtkkit_exe_is_real_windows_program(self):
-        data = read_bytes("mtkkit.exe")
-        self.assertGreater(len(data), 20000, "mtkkit.exe looks truncated")
-        self.assertEqual(data[:2], b"MZ", "mtkkit.exe is not a Windows executable")
+    def test_surflol_exe_is_real_windows_program(self):
+        data = read_bytes("surflol.exe")
+        self.assertGreater(len(data), 20000, "surflol.exe looks truncated")
+        self.assertEqual(data[:2], b"MZ", "surflol.exe is not a Windows executable")
         pe_off = int.from_bytes(data[0x3c:0x40], "little")
         self.assertEqual(data[pe_off:pe_off + 4], b"PE\x00\x00",
-                         "mtkkit.exe has no PE header")
+                         "surflol.exe has no PE header")
         machine = int.from_bytes(data[pe_off + 4:pe_off + 6], "little")
-        self.assertEqual(machine, 0x8664, "mtkkit.exe must be x64")
+        self.assertEqual(machine, 0x8664, "surflol.exe must be x64")
+
+    def test_surflol_exe_has_the_kitten_icon(self):
+        data = read_bytes("surflol.exe")
+        self.assertIn(b"\x00\x00\x01\x00", data, "the kitten .ico is not embedded")
+
+    def test_logo_assets_exist(self):
+        png = read_bytes(os.path.join("mtkkit", "assets", "logo.png"))
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n", "logo.png is not a PNG")
+        ico = read_bytes(os.path.join("mtkkit", "assets", "logo.ico"))
+        self.assertEqual(ico[:4], b"\x00\x00\x01\x00", "logo.ico is not an ICO")
 
     def test_launch_py_exists_and_compiles(self):
         path = os.path.join(ROOT, "launch.py")
@@ -67,6 +77,7 @@ class LauncherTests(unittest.TestCase):
     def test_launcher_source_is_kept(self):
         # the C source must stay in the repo so the exe can be rebuilt
         self.assertTrue(os.path.exists(os.path.join(ROOT, "launcher.c")))
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "launcher.rc")))
 
     def test_gitattributes_protects_bat_endings(self):
         data = read_bytes(".gitattributes").decode("utf-8")

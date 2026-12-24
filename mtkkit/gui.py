@@ -81,7 +81,7 @@ class App:
         self.root = root
         self.q: queue.Queue = queue.Queue()
         self.busy = False
-        root.title(f"mtkkit {__version__} — разблокировка и рут для MediaTek")
+        root.title(f"surflol {__version__} — разблокировка и рут для MediaTek")
         root.minsize(880, 660)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         _apply_style(root)
@@ -113,13 +113,13 @@ class App:
 
     # -- icon & logfile -------------------------------------------------------
 
+    def _logo_path(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "assets", "logo.png")
+
     def _set_icon(self, root: "tk.Tk") -> None:
         try:
-            img = tk.PhotoImage(width=32, height=32)
-            img.put("#12263f", to=(0, 0, 32, 32))
-            img.put("#2e7d32", to=(6, 6, 26, 26))
-            img.put("#eef2f7", to=(13, 4, 19, 28))   # vertical bar
-            img.put("#eef2f7", to=(4, 13, 28, 19))   # horizontal bar -> "плюс"
+            img = tk.PhotoImage(file=self._logo_path())
             root.iconphoto(True, img)
             self._icon = img  # keep a reference
         except Exception:
@@ -129,9 +129,9 @@ class App:
         try:
             from . import config
 
-            path = os.path.join(config.workdir(), "mtkkit.log")
+            path = os.path.join(config.workdir(), "surflol.log")
             with open(path, "a", encoding="utf-8") as fh:
-                fh.write(f"\n=== mtkkit {__version__} session started ===\n")
+                fh.write(f"\n=== surflol {__version__} session started ===\n")
             return path
         except Exception:
             return None
@@ -141,7 +141,15 @@ class App:
     def _build(self) -> None:
         header = ttk.Frame(self.root, style="Header.TFrame", padding=(16, 10))
         header.pack(fill="x")
-        ttk.Label(header, text="mtkkit — разблокировка и рут для телефонов MediaTek",
+        try:
+            logo = tk.PhotoImage(file=self._logo_path())
+            factor = max(1, logo.width() // 64)
+            self._header_logo = logo.subsample(factor, factor)
+            ttk.Label(header, image=self._header_logo,
+                      style="Header.TLabel").pack(side="left", padx=(0, 12))
+        except Exception:
+            pass
+        ttk.Label(header, text="surflol — разблокировка и рут для телефонов MediaTek",
                   style="Header.TLabel").pack(side="left")
         ttk.Label(header, text=f"версия {__version__}",
                   style="HeaderSmall.TLabel").pack(side="right", padx=(0, 12))
@@ -186,6 +194,8 @@ class App:
         ttk.Button(jhead, text="⧉ Копировать журнал", command=self.on_copy_log).pack(side="right")
         ttk.Button(jhead, text="Открыть файл журнала",
                    command=self.on_open_logfile).pack(side="right", padx=(0, 8))
+        ttk.Button(jhead, text="Очистить",
+                   command=self.on_clear_log).pack(side="right", padx=(0, 8))
         logframe = ttk.Frame(bottom)
         logframe.pack(fill="both", expand=False)
         self.log_widget = tk.Text(logframe, height=9, wrap="word", state="disabled",
@@ -340,8 +350,12 @@ class App:
                    "системы, шифрование, блокировку экрана и открытые доступы — и покажет "
                    "простым языком, что исправить. Телефон только проверяется, ничего в нём "
                    "не меняется.")
-        ttk.Button(tab, text="  ПРОВЕРИТЬ ТЕЛЕФОН НА ДЫРЫ  ",
-                   style="Green.TButton", command=self.on_phone_audit).pack(anchor="w", pady=12)
+        arow = ttk.Frame(tab)
+        arow.pack(anchor="w", pady=12)
+        ttk.Button(arow, text="  ПРОВЕРИТЬ ТЕЛЕФОН НА ДЫРЫ  ",
+                   style="Green.TButton", command=self.on_phone_audit).pack(side="left")
+        ttk.Button(arow, text="Сохранить отчёт в файл",
+                   command=self.on_save_audit).pack(side="left", padx=10)
         self.audit_summary = tk.StringVar(value="Проверка ещё не запускалась.")
         ttk.Label(tab, textvariable=self.audit_summary, style="Status.TLabel",
                   wraplength=780).pack(anchor="w", pady=(0, 8))
@@ -471,7 +485,7 @@ class App:
         try:
             config.set_workdir(path)
         except (OSError, ValueError) as exc:
-            messagebox.showerror("mtkkit", f"Не удалось выбрать папку: {exc}")
+            messagebox.showerror("surflol", f"Не удалось выбрать папку: {exc}")
             return
         self.workdir_var.set(self._current_workdir())
         self.log_line(f"Папка данных: {self._current_workdir()}")
@@ -489,7 +503,7 @@ class App:
             else:
                 subprocess.Popen(["xdg-open", path])
         except Exception as exc:
-            messagebox.showerror("mtkkit", f"Не удалось открыть: {exc}")
+            messagebox.showerror("surflol", f"Не удалось открыть: {exc}")
 
     def on_open_workdir(self) -> None:
         from . import config
@@ -498,7 +512,7 @@ class App:
             path = config.workdir()
             os.makedirs(path, exist_ok=True)
         except (OSError, RuntimeError) as exc:
-            messagebox.showerror("mtkkit", f"Папка данных не задана: {exc}")
+            messagebox.showerror("surflol", f"Папка данных не задана: {exc}")
             return
         self.log_line(f"Открываю папку данных: {path}")
         self._open_path(path)
@@ -507,13 +521,13 @@ class App:
         if self._logfile and os.path.exists(self._logfile):
             self._open_path(self._logfile)
         else:
-            messagebox.showinfo("mtkkit", "Файл журнала ещё не создан.")
+            messagebox.showinfo("surflol", "Файл журнала ещё не создан.")
 
     # -- worker helper ------------------------------------------------------
 
     def run_bg(self, title: str, fn) -> None:
         if self.busy:
-            messagebox.showinfo("mtkkit", "Другая операция ещё выполняется — дождитесь конца.")
+            messagebox.showinfo("surflol", "Другая операция ещё выполняется — дождитесь конца.")
             return
 
         def work():
@@ -573,7 +587,7 @@ class App:
         self.run_bg("переход в fastboot", work)
 
     def on_reboot(self, target: str) -> None:
-        if not messagebox.askyesno("mtkkit", f"Перезагрузить телефон{(' → ' + target) if target else ''}?"):
+        if not messagebox.askyesno("surflol", f"Перезагрузить телефон{(' → ' + target) if target else ''}?"):
             return
 
         def work():
@@ -594,7 +608,7 @@ class App:
 
     def on_unlock_fastboot(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "ВНИМАНИЕ: разблокировка загрузчика СТИРАЕТ ВСЕ ДАННЫЕ с телефона.\n\n"
             "Это ваше устройство? Продолжить?",
         ):
@@ -610,7 +624,7 @@ class App:
 
     def on_unlock_brom(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "ВНИМАНИЕ: разблокировка загрузчика СТИРАЕТ ВСЕ ДАННЫЕ\n"
             "(фото, приложения, аккаунты) — это необходимо и нормально.\n\n"
             "Выключите телефон, зажмите кнопку громкости и подключите кабель.\n"
@@ -631,11 +645,11 @@ class App:
         if not path:
             return
         part = simpledialog.askstring(
-            "mtkkit", "Имя раздела (например: boot, recovery, vbmeta):", initialvalue="boot"
+            "surflol", "Имя раздела (например: boot, recovery, vbmeta):", initialvalue="boot"
         )
         if not part:
             return
-        if not messagebox.askyesno("mtkkit", f"Прошить {path}\nв раздел «{part}»?"):
+        if not messagebox.askyesno("surflol", f"Прошить {path}\nв раздел «{part}»?"):
             return
 
         def work():
@@ -655,7 +669,7 @@ class App:
 
     def on_oneclick_root(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "РУТ В ОДИН КЛИК\n\n"
             "Программа сама: разблокирует загрузчик и рутирует телефон.\n"
             "ВСЕ ДАННЫЕ С ТЕЛЕФОНА БУДУТ СТЁРТЫ.\n\n"
@@ -687,7 +701,7 @@ class App:
 
     def on_root_dump(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "Шаг 1: дамп стокового boot через BROM.\n"
             "Телефон должен быть ВЫКЛЮЧЕН и подключён по USB (зажата громкость).\n"
             "Продолжить?",
@@ -703,10 +717,10 @@ class App:
     def on_root_patch(self) -> None:
         boot = self._last_dump()
         if not boot:
-            messagebox.showinfo("mtkkit", "Сначала выполните шаг 1 (дамп boot).")
+            messagebox.showinfo("surflol", "Сначала выполните шаг 1 (дамп boot).")
             return
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "Шаг 2: патч через Magisk.\n"
             "1) Включите телефон и разрешите adb.\n"
             "2) Magisk скачан программой в папку данных — установите его "
@@ -743,7 +757,7 @@ class App:
         if not patched:
             return
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "Шаг 3: прошивка пропатченного boot через BROM.\n"
             "Телефон должен быть снова ВЫКЛЮЧЕН и подключён в BROM.\n"
             f"Образ: {patched}\n\nПродолжить?",
@@ -789,7 +803,7 @@ class App:
 
             def ask_restart():
                 if messagebox.askyesno(
-                    "mtkkit",
+                    "surflol",
                     "Обновление установлено!\n\nПерезапустить программу сейчас, "
                     "чтобы новая версия заработала?",
                 ):
@@ -808,7 +822,7 @@ class App:
 
     def on_backup(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "Бэкап разделов (boot, init_boot, vbmeta) через BROM.\n"
             "Телефон должен быть ВЫКЛЮЧЕН и подключён с зажатой громкостью.\n\n"
             "Продолжить?",
@@ -822,7 +836,7 @@ class App:
 
     def on_restore(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "ВЕРНУТЬ СТОКОВЫЕ РАЗДЕЛЫ ИЗ БЭКАПА\n\n"
             "Телефон должен быть в режиме BROM. Стоковые образы из папки данных\n"
             "будут прошиты обратно на телефон (откат рута/неудачной прошивки).\n\n"
@@ -838,27 +852,79 @@ class App:
     # -- about / copy log -------------------------------------------------------
 
     def on_about(self) -> None:
-        messagebox.showinfo(
-            "О программе",
-            f"mtkkit {__version__}\n\n"
-            "Разблокировка загрузчика, рут через Magisk, прошивка и проверка "
-            "телефонов на MediaTek.\n\n"
-            "Авторская разработка: © 2026 kirillzlobin333-hue. Все права защищены.\n"
-            "Копирование и изменение файлов без разрешения автора запрещено.\n\n"
-            "Использует: mtkclient (© B.Kerler, GPL-3.0), Magisk (© topjohnwu, "
-            "GPL-3.0), adb (© Google, Apache-2.0).\n\n"
-            "Только для своих устройств."
-        )
+        win = tk.Toplevel(self.root)
+        win.title("О программе — surflol")
+        win.resizable(False, False)
+        win.configure(background=BG)
+        try:
+            logo = tk.PhotoImage(file=self._logo_path())
+            factor = max(1, logo.width() // 140)
+            big = logo.subsample(factor, factor)
+            win._logo_ref = big  # keep a reference
+            ttk.Label(win, image=big, background=BG).pack(pady=(18, 6))
+        except Exception:
+            pass
+        ttk.Label(win, text="surflol", font=("Segoe UI", 20, "bold"),
+                  background=BG, foreground=DARK).pack()
+        ttk.Label(win, text=f"версия {__version__}", background=BG,
+                  foreground=GREY, font=FONT_HINT).pack(pady=(0, 10))
+        ttk.Label(
+            win, justify="center", background=BG, font=FONT_HINT,
+            text="Разблокировка загрузчика, рут через Magisk, прошивка\n"
+                 "и проверка телефонов на MediaTek.\n\n"
+                 "Авторская разработка: © 2026 kirillzlobin333-hue.\n"
+                 "Все права защищены. Копирование и изменение файлов\n"
+                 "без письменного разрешения автора запрещено.\n\n"
+                 "Использует: mtkclient (© B.Kerler, GPL-3.0),\n"
+                 "Magisk (© topjohnwu, GPL-3.0), adb (© Google, Apache-2.0).\n\n"
+                 "Только для своих устройств.",
+        ).pack(padx=24)
+        ttk.Button(win, text="Закрыть", command=win.destroy).pack(pady=14)
+        win.transient(self.root)
+        win.grab_set()
+
+    def on_clear_log(self) -> None:
+        self.log_widget.configure(state="normal")
+        self.log_widget.delete("1.0", END)
+        self.log_widget.configure(state="disabled")
+
+    def on_save_audit(self) -> None:
+        rows = getattr(self, "_last_audit", None)
+        if not rows:
+            messagebox.showinfo("surflol", "Сначала нажмите «Проверить телефон на дыры».")
+            return
+        try:
+            from datetime import datetime
+
+            from . import config
+
+            path = os.path.join(
+                config.workdir(),
+                f"surflol-audit-{datetime.now():%Y%m%d-%H%M%S}.txt")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("surflol — отчёт о проверке телефона\n")
+                fh.write(f"Дата: {datetime.now():%d.%m.%Y %H:%M}\n\n")
+                for r in rows:
+                    mark = self.AUDIT_MARKS.get(r.status, "?")
+                    fh.write(f"{mark} {r.name}\n    Результат: {r.detail}\n")
+                    if r.advice:
+                        fh.write(f"    Что делать: {r.advice}\n")
+                    fh.write("\n")
+                fh.write(phoneaudit.summarize(rows) + "\n")
+            self.log_line(f"Отчёт сохранён: {path}")
+            self._open_path(path)
+        except Exception as exc:
+            messagebox.showerror("surflol", f"Не удалось сохранить отчёт: {exc}")
 
     def on_copy_log(self) -> None:
         text = self.log_widget.get("1.0", END).strip()
         if not text:
-            messagebox.showinfo("mtkkit", "Журнал пока пуст.")
+            messagebox.showinfo("surflol", "Журнал пока пуст.")
             return
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
         messagebox.showinfo(
-            "mtkkit",
+            "surflol",
             "Журнал скопирован в буфер обмена.\n"
             "Его можно вставить в письмо/сообщение, если нужна помощь."
         )
@@ -889,7 +955,7 @@ class App:
 
     def on_install_magisk(self) -> None:
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             "Установить Magisk APK на телефон через adb?\n"
             "Телефон должен быть включён, с разрешённой отладкой по USB.",
         ):
@@ -926,6 +992,7 @@ class App:
         self.run_bg("проверка телефона на дыры", work)
 
     def _show_audit_results(self, results) -> None:
+        self._last_audit = results
         for item in self.audit_tree.get_children():
             self.audit_tree.delete(item)
         for r in results:
@@ -939,7 +1006,7 @@ class App:
     def on_uninstall(self) -> None:
         if selfdelete.installed_via_pip():
             messagebox.showinfo(
-                "mtkkit",
+                "surflol",
                 "Программа установлена через pip. Удалите её командой:\n\n"
                 "pip uninstall mtkkit",
             )
@@ -947,23 +1014,23 @@ class App:
         target = selfdelete.program_dir()
         if not selfdelete.is_safe_program_dir(target):
             messagebox.showerror(
-                "mtkkit",
+                "surflol",
                 f"Не могу удалить {target!r}: папка не похожа на программу mtkkit.\n"
                 "Удалите её вручную, если уверены.",
             )
             return
         if not messagebox.askyesno(
-            "mtkkit",
+            "surflol",
             f"Удалить программу mtkkit?\n\nБудет удалена папка:\n{target}\n\n"
             "Папка данных с бэкапами (например D:\\mtkkit) останется.",
         ):
             return
-        if not messagebox.askyesno("mtkkit", "Точно удалить? Это действие необратимо."):
+        if not messagebox.askyesno("surflol", "Точно удалить? Это действие необратимо."):
             return
         try:
             script = selfdelete.schedule_delete(target)
         except (OSError, ValueError) as exc:
-            messagebox.showerror("mtkkit", f"Не удалось запустить удаление: {exc}")
+            messagebox.showerror("surflol", f"Не удалось запустить удаление: {exc}")
             return
         self.log_line(f"Удаление запущено (скрипт {script}). Программа закрывается...")
         self.root.after(300, self.root.destroy)

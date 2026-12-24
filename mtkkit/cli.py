@@ -1,4 +1,4 @@
-"""mtkkit command-line interface."""
+"""surflol (mtkkit) command-line interface."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
                "всегда храните копию стоковой прошивки.",
     )
     p.add_argument("-v", "--verbose", action="store_true", help="отладочные логи")
-    p.add_argument("--version", action="version", version=f"mtkkit {__version__}")
+    p.add_argument("--version", action="version", version=f"surflol {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     # -- gui / setup --------------------------------------------------------

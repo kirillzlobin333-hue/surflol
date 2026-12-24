@@ -1,4 +1,4 @@
-"""Safe self-removal of the mtkkit program folder.
+"""Safe self-removal of the surflol (mtkkit) program folder.
 
 Only the program folder itself is deleted (the one containing the mtkkit
 package and run.bat / run.sh). The data folder (D:\\mtkkit with backups) is
