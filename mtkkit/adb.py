@@ -70,8 +70,8 @@ class Adb:
         if res.returncode != 0:
             raise AdbError(f"adb pull failed: {res.stderr.strip()}")
 
-    def shell(self, *args: str) -> str:
-        res = self.run("shell", *args)
+    def shell(self, *args: str, timeout: Optional[float] = 30) -> str:
+        res = self.run("shell", *args, timeout=timeout)
         if res.returncode != 0:
             raise AdbError(f"adb shell failed: {res.stderr.strip()}")
         return res.stdout.strip()

@@ -14,4 +14,5 @@ fi
 python -m pip install --upgrade pip >/dev/null
 pip install -r requirements.txt
 python -m mtkkit setup --yes
+python -m mtkkit update --auto || true
 python -m mtkkit gui

@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     fr.add_argument("args", nargs=argparse.REMAINDER, help="например: flashing unlock")
 
     # -- unlock -------------------------------------------------------------
-    u = sub.add_parser("unlock", help="разблокировать загрузчик (СТИРАЕТ ДАННЫЕ)")
+    u = sub.add_parser("unlock", help="разблокировать загрузчик/bootloader (СТИРАЕТ ДАННЫЕ)")
     u.add_argument("--yes", action="store_true", help="без подтверждения")
     u.add_argument("--via-brom", action="store_true",
                    help="через BROM-движок mtkclient (da seccfg unlock)")
@@ -104,6 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # -- root ---------------------------------------------------------------
     rt = sub.add_parser("root", help="рут через Magisk (автоматический сценарий)")
+    rt.add_argument("--auto", action="store_true",
+                    help="рут в один клик: разблокировка загрузчика + рут, "
+                         "программа сама ведёт по шагам")
     rt.add_argument("--boot", default=None,
                     help="стоковый boot.img (для fastboot-сценария)")
     rt.add_argument("--patched", default=None, help="пропатченный Magisk-образ")
@@ -120,6 +123,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     mg = sub.add_parser("magisk", help="скачать Magisk APK в папку данных")
     mg.add_argument("--force", action="store_true", help="скачать заново")
+
+    bk2 = sub.add_parser("backup", help="бэкап разделов телефона (boot/vbmeta) в папку данных")
+    bk2.add_argument("--workdir", default=None, help="папка данных (по умолчанию из настроек)")
+
+    rs2 = sub.add_parser("restore", help="вернуть стоковые разделы из бэкапа (откат)")
+    rs2.add_argument("--workdir", default=None, help="папка данных (по умолчанию из настроек)")
+    rs2.add_argument("--yes", action="store_true", help="без подтверждения")
+
+    up = sub.add_parser("update", help="обновить программу до новой версии с GitHub")
+    up.add_argument("--check", action="store_true", help="только проверить наличие")
+    up.add_argument("--auto", action="store_true",
+                    help="обновить молча, если есть новая версия (для run.bat)")
+
+    au = sub.add_parser("audit", help="проверить телефон на дыры (adb, только чтение)")
+    au.add_argument("--json", action="store_true", help="вывод в JSON")
+
+    sub.add_parser("uninstall", help="удалить программу с компьютера")
 
     # -- engine / adb passthrough -------------------------------------------
     d = sub.add_parser("engine", help="прямой доступ к движку mtkclient")
@@ -313,6 +333,8 @@ def cmd_fastboot_mode(args) -> int:
 
 
 def cmd_root(args) -> int:
+    if args.auto:
+        return rootflow.oneclick_root(workdir=args.workdir)
     if not args.via_brom and not args.boot:
         print("для fastboot-сценария укажите --boot stock_boot.img")
         print("(для BROM-сценария используйте --via-brom)")
@@ -358,6 +380,86 @@ def cmd_magisk(args) -> int:
     return 0
 
 
+AUDIT_MARKS = {"ok": "[ OK ]", "warn": "[ ! ]", "fail": "[FAIL]", "info": "[ i ]"}
+
+
+def cmd_audit(args) -> int:
+    from .adb import AdbError, try_adb
+    from . import phoneaudit
+
+    adb = try_adb()
+    if adb is None:
+        print("adb не найден — установите platform-tools")
+        return 3
+    if not adb.is_ready():
+        print(f"Телефон не готов (adb: {adb.state()}). Включите его и разрешите отладку по USB.")
+        return 1
+    try:
+        results = phoneaudit.run_audit(adb)
+    except AdbError as exc:
+        print(f"error: {exc}")
+        return 1
+
+    if args.json:
+        import dataclasses
+        import json
+
+        print(json.dumps([dataclasses.asdict(r) for r in results],
+                         ensure_ascii=False, indent=2))
+    else:
+        for r in results:
+            print(f"{AUDIT_MARKS.get(r.status, '[?]')} {r.name}: {r.detail}")
+            if r.advice:
+                print(f"        → {r.advice}")
+        print()
+        print(phoneaudit.summarize(results))
+    return 0 if not any(r.status == phoneaudit.FAIL for r in results) else 1
+
+
+def cmd_backup(args) -> int:
+    return rootflow.backup_partitions(workdir=args.workdir)
+
+
+def cmd_restore(args) -> int:
+    return rootflow.restore_stock(workdir=args.workdir, assume_yes=args.yes)
+
+
+def cmd_update(args) -> int:
+    from . import updater
+
+    if args.auto:
+        updated = updater.auto_update()
+        if updated:
+            print("Программа обновлена до новой версии.")
+        return 0  # never block the launcher
+
+    try:
+        info = updater.check_for_update()
+    except updater.UpdateError as exc:
+        print(f"error: {exc}")
+        return 1
+    print(f"Ваша версия: {info['local']}  |  на GitHub: {info['remote']}")
+    if not info["available"]:
+        print("У вас последняя версия — обновление не нужно.")
+        return 0
+    if args.check:
+        print("Доступно обновление! Запустите: mtkkit update")
+        return 0
+    try:
+        updater.apply_update()
+    except updater.UpdateError as exc:
+        print(f"error: {exc}")
+        return 1
+    print("Готово! Перезапустите программу, чтобы обновление вступило в силу.")
+    return 0
+
+
+def cmd_uninstall(args) -> int:
+    from . import selfdelete
+
+    return selfdelete.uninstall()
+
+
 def cmd_engine(args) -> int:
     extra = [a for a in args.args if a != "--"]
     eng = engine_mod.require_engine()
@@ -396,6 +498,11 @@ def main(argv=None) -> int:
         "reboot": cmd_reboot,
         "fastboot-mode": cmd_fastboot_mode,
         "magisk": cmd_magisk,
+        "backup": cmd_backup,
+        "restore": cmd_restore,
+        "update": cmd_update,
+        "audit": cmd_audit,
+        "uninstall": cmd_uninstall,
         "root": cmd_root,
         "engine": cmd_engine,
         "deep": cmd_engine,

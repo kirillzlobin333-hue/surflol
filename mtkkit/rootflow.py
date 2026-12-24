@@ -129,6 +129,33 @@ def cmd_unlock(fb: Optional[Fastboot], assume_yes: bool = False,
     return 2
 
 
+def save_state(workdir: str, **kw) -> None:
+    import json
+
+    path = os.path.join(workdir, "mtkkit-state.json")
+    state = load_state(workdir)
+    state.update(kw)
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def load_state(workdir: str) -> dict:
+    import json
+
+    path = os.path.join(workdir, "mtkkit-state.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 # ---------------------------------------------------------------------------
 # BROM engine flows (mtkclient: da seccfg unlock / vbmeta / w-boot ...)
 # ---------------------------------------------------------------------------
@@ -193,13 +220,57 @@ def brom_dump_boot(workdir: Optional[str] = None,
     return boot_path
 
 
-def adb_patch_phase(boot_img: str, workdir: Optional[str] = None,
-                    on_line: Optional[LineSink] = None) -> str:
-    """Guide the Magisk patch over adb and pull the patched image.
+def brom_dump_both(workdir: Optional[str] = None,
+                   on_line: Optional[LineSink] = None) -> dict:
+    """Dump boot AND init_boot (newer devices patch init_boot instead of boot).
 
-    Returns the local path of the patched boot image.
+    Returns {"boot": path|None, "init_boot": path|None}.
+    """
+    from .engine import require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+    os.makedirs(workdir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = {"boot": None, "init_boot": None}
+
+    for part in ("boot", "init_boot"):
+        path = os.path.join(workdir, f"{part}-stock-{stamp}.img")
+        _say(f">> mtk r {part} {path}", on_line)
+        if engine.read_partition(part, path, on_line=on_line) == 0 \
+                and os.path.isfile(path) and os.path.getsize(path) > 0:
+            out[part] = path
+            _say(f"Сохранено: {path}", on_line)
+        else:
+            _say(f"(раздела {part} нет или не прочитался — пропускаем)", on_line)
+
+    if not out["boot"] and not out["init_boot"]:
+        raise RuntimeError("не удалось прочитать ни boot, ни init_boot "
+                           "(телефон в BROM?)")
+    return out
+
+
+def device_uses_init_boot(adb) -> bool:
+    """True if the booted device has an init_boot partition (Android 13+)."""
+    try:
+        listing = adb.shell("sh", "-c", "ls /dev/block/by-name/ 2>/dev/null || ls /dev/block/bootdevice/by-name/ 2>/dev/null")
+    except Exception:
+        return False
+    return "init_boot" in listing
+
+
+def adb_patch_phase(boot_img: Optional[str], workdir: Optional[str] = None,
+                    on_line: Optional[LineSink] = None,
+                    init_boot_img: Optional[str] = None) -> str:
+    """Patch the boot image with Magisk and pull the patched result.
+
+    First tries FULLY AUTOMATIC patching over adb (official Magisk tools run
+    on the phone in /data/local/tmp — nothing to tap). If that fails, falls
+    back to the guided Magisk-app flow. Returns the local patched image path.
     """
     from .adb import AdbError, try_adb
+    from .downloader import DownloadError, download_magisk, find_magisk_apk
+    from . import magiskpatch
 
     adb = try_adb()
     if adb is None:
@@ -207,23 +278,50 @@ def adb_patch_phase(boot_img: str, workdir: Optional[str] = None,
     if not adb.is_ready():
         raise RuntimeError(f"adb-устройство не готово (state: {adb.state()})")
 
-    remote = "/sdcard/Download/boot.img"
-    _say(f">> adb push {boot_img} {remote}", on_line)
-    adb.push(boot_img, remote)
+    workdir = workdir or config.workdir()
 
-    from .downloader import find_magisk_apk
+    # newer devices (Android 13+) need init_boot patched instead of boot
+    use_init = False
+    if init_boot_img and os.path.isfile(init_boot_img):
+        use_init = device_uses_init_boot(adb)
+    target_img = init_boot_img if use_init else boot_img
+    partition = "init_boot" if use_init else "boot"
+    if not target_img or not os.path.isfile(target_img):
+        raise RuntimeError("нет дамп-образа для патча")
+    _say(f"Раздел для патча: {partition}", on_line)
+    save_state(workdir, patch_partition=partition, stock_image=target_img)
 
-    apk = find_magisk_apk(workdir or config.workdir())
+    # --- attempt 1: fully automatic patch over adb ---
+    try:
+        apk = find_magisk_apk(workdir)
+        if apk is None:
+            _say("Качаю Magisk APK для автоматического патча ...", on_line)
+            apk = download_magisk(dest_dir=workdir)
+        _say("Пробую полностью автоматический патч (без нажатий на телефоне) ...", on_line)
+        patched = magiskpatch.patch_on_phone(adb, target_img, apk, workdir,
+                                             on_line=on_line)
+        save_state(workdir, patched_image=patched)
+        return patched
+    except (magiskpatch.PatchError, DownloadError, AdbError) as exc:
+        _say(f"Автоматический патч не получился ({exc}).", on_line)
+        _say("Перехожу к патчу через приложение Magisk на телефоне.", on_line)
+
+    # --- attempt 2: guided flow with the Magisk app on the phone ---
+    remote = f"/sdcard/Download/{partition}.img"
+    _say(f">> adb push {target_img} {remote}", on_line)
+    adb.push(target_img, remote)
+
+    apk = find_magisk_apk(workdir)
     _say("", on_line)
-    _say("Теперь на телефоне:", on_line)
+    _say("Теперь на телефоне (последний раз, потом всё автоматически):", on_line)
     if apk:
         _say(f"  1. Magisk уже скачан программой: {apk}", on_line)
-        _say("     установите его на телефон (в GUI — кнопка «Установить Magisk", on_line)
-        _say("     на телефон», или: mtkkit adb install <путь к apk>)", on_line)
+        _say("     установите его (кнопка «Установить Magisk на телефон» "
+             "или: mtkkit adb install <путь к apk>)", on_line)
     else:
         _say("  1. Скачайте Magisk кнопкой «Скачать Magisk APK» в программе", on_line)
     _say("  2. Magisk → «Установка» → «Выбрать и пропатчить файл»", on_line)
-    _say("     → выберите /sdcard/Download/boot.img", on_line)
+    _say(f"     → выберите /sdcard/Download/{partition}.img", on_line)
     _say("  3. Дождитесь появления magisk_patched-*.img в /sdcard/Download", on_line)
 
     patched_remote = None
@@ -241,13 +339,13 @@ def adb_patch_phase(boot_img: str, workdir: Optional[str] = None,
     if patched_remote is None:
         raise RuntimeError("magisk_patched-*.img так и не появился на телефоне")
 
-    workdir = workdir or config.workdir()
     os.makedirs(workdir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     local = os.path.join(workdir, f"boot-magisk-patched-{stamp}.img")
     _say(f">> adb pull {patched_remote} {local}", on_line)
     adb.pull(patched_remote, local)
     _say(f"Пропатченный образ получен: {local}", on_line)
+    save_state(workdir, patched_image=local)
     return local
 
 
@@ -273,17 +371,18 @@ def adb_install_magisk(apk: Optional[str] = None,
     return path
 
 
-def brom_flash_patched(patched_img: str, on_line: Optional[LineSink] = None) -> int:
-    """Flash the Magisk-patched boot and disable verity via the engine."""
+def brom_flash_patched(patched_img: str, on_line: Optional[LineSink] = None,
+                      partition: str = "boot") -> int:
+    """Flash the Magisk-patched boot/init_boot and disable verity."""
     from .engine import EngineError, require_engine
 
     engine = require_engine()
     try:
         _say(">> mtk da vbmeta 3", on_line)
         engine.vbmeta_disable(on_line=on_line)
-        _say(f">> mtk w boot {patched_img}", on_line)
-        if engine.write_partition("boot", patched_img, on_line=on_line) != 0:
-            _say("запись boot не удалась", on_line)
+        _say(f">> mtk w {partition} {patched_img}", on_line)
+        if engine.write_partition(partition, patched_img, on_line=on_line) != 0:
+            _say(f"запись {partition} не удалась", on_line)
             return 2
         _say(">> mtk reset", on_line)
         engine.reset(on_line=on_line)
@@ -527,3 +626,227 @@ def _try_quick_info(key: str) -> None:
             print(f"    {info.soc}, hwver {info.hwver:#x}, swver {info.swver:#x}")
     except (PreloaderError, OSError) as exc:
         print(f"    (identification skipped: {exc})")
+
+
+# ---------------------------------------------------------------------------
+# One-click ("для чайника") flow: wait helpers + full auto root
+# ---------------------------------------------------------------------------
+
+
+def wait_for_brom(timeout_s: float = 300.0, on_line: Optional[LineSink] = None) -> None:
+    """Block until a device in BROM/preloader mode shows up on USB."""
+    from . import transport as T
+
+    deadline = time.monotonic() + timeout_s
+    last_msg = 0.0
+    while time.monotonic() < deadline:
+        try:
+            candidates = T.scan()
+        except Exception:
+            candidates = []
+        for cand in candidates:
+            if cand.mode in ("brom", "preloader"):
+                _say(f"Телефон найден: {cand.describe()}", on_line)
+                return
+        now = time.monotonic()
+        if now - last_msg >= 5:
+            _say("жду телефон в режиме BROM ...", on_line)
+            last_msg = now
+        time.sleep(1)
+    raise RuntimeError(
+        "телефон так и не подключился в режиме BROM. "
+        "Выключите его, зажмите кнопку громкости (обычно «+») и подключите кабель."
+    )
+
+
+def wait_no_brom(timeout_s: float = 30.0, on_line: Optional[LineSink] = None) -> None:
+    """Block until no BROM/preloader device is connected (device rebooted)."""
+    from . import transport as T
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            candidates = T.scan()
+        except Exception:
+            candidates = []
+        if not any(c.mode in ("brom", "preloader") for c in candidates):
+            return
+        time.sleep(1)
+
+
+def wait_for_adb(timeout_s: float = 300.0, on_line: Optional[LineSink] = None):
+    """Block until the phone is available over adb (with friendly hints)."""
+    from .adb import try_adb
+
+    deadline = time.monotonic() + timeout_s
+    last_msg = 0.0
+    while time.monotonic() < deadline:
+        adb = try_adb()
+        if adb is not None:
+            try:
+                state = adb.state()
+            except Exception:
+                state = "none"
+            if state == "device":
+                _say("Телефон на связи через adb.", on_line)
+                return adb
+            if state == "unauthorized":
+                _say("На экране телефона появится запрос «Разрешить отладку по USB?» — нажмите «Разрешить».",
+                     on_line)
+                last_msg = time.monotonic()
+        now = time.monotonic()
+        if now - last_msg >= 10:
+            _say("жду, пока телефон загрузится и разрешит отладку ...", on_line)
+            last_msg = now
+        time.sleep(2)
+    raise RuntimeError(
+        "телефон не вышел на связь через adb. Включите «Отладку по USB» "
+        "в настройках разработчика и подключите кабель."
+    )
+
+
+def oneclick_root(workdir: Optional[str] = None, on_line: Optional[LineSink] = None) -> int:
+    """Full automatic flow for beginners: unlock bootloader + root.
+
+    The user only performs physical actions when asked (plug the cable in
+    BROM mode). The Magisk patch is done automatically over adb by the
+    program itself (official Magisk tools) — no tapping on the phone needed.
+    """
+    from .engine import require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+
+    _say("=== АВТОМАТ: разблокировка загрузчика + рут ===", on_line)
+    _say("ВНИМАНИЕ: все данные с телефона будут стёрты — это нормально", on_line)
+    _say("при разблокировке загрузчика.", on_line)
+    _say("", on_line)
+    _say("ШАГ 1 из 3. Выключите телефон. Зажмите и держите кнопку громкости", on_line)
+    _say("(обычно «громкость +», на некоторых моделях «−») и подключите кабель.", on_line)
+    _say("Всё остальное программа сделает сама — просто ждите.", on_line)
+    wait_for_brom(on_line=on_line)
+
+    _say("", on_line)
+    _say("Разблокирую загрузчик ...", on_line)
+    if engine.seccfg("unlock", on_line=on_line) != 0:
+        _say("Не получилось: производитель закрыл разблокировку на этой модели.", on_line)
+        _say("Тогда поможет только сервисный центр / официальная разблокировка.", on_line)
+        return 2
+    engine.erase(BROM_WIPE_PARTITIONS, on_line=on_line)
+    engine.vbmeta_disable(on_line=on_line)
+
+    _say("Сохраняю копии стоковых образов (на случай отката) ...", on_line)
+    dumps = brom_dump_both(workdir, on_line=on_line)
+
+    _say("Перезагружаю телефон ...", on_line)
+    engine.reset(on_line=on_line)
+    wait_no_brom(on_line=on_line)
+
+    _say("", on_line)
+    _say("ШАГ 2 из 3. Телефон включается. Разблокируйте экран и, если спросит,", on_line)
+    _say("разрешите «Отладку по USB» (галочка + «Разрешить»).", on_line)
+    wait_for_adb(on_line=on_line)
+
+    patched = adb_patch_phase(dumps.get("boot"), workdir, on_line=on_line,
+                              init_boot_img=dumps.get("init_boot"))
+    state = load_state(workdir)
+    partition = state.get("patch_partition", "boot")
+
+    _say("", on_line)
+    _say("ШАГ 3 из 3. Выключите телефон, снова зажмите громкость и подключите", on_line)
+    _say("кабель к ПК.", on_line)
+    wait_for_brom(on_line=on_line)
+
+    return brom_flash_patched(patched, on_line=on_line, partition=partition)
+
+
+# ---------------------------------------------------------------------------
+# Backup / restore: one-button safety net
+# ---------------------------------------------------------------------------
+
+BACKUP_PARTITIONS = ("boot", "init_boot", "vbmeta")
+
+
+def backup_partitions(workdir: Optional[str] = None,
+                      on_line: Optional[LineSink] = None) -> int:
+    """Dump boot / init_boot / vbmeta from the phone (via BROM engine) to the
+    data folder. The safety net before any flashing."""
+    from .engine import require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+    os.makedirs(workdir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    got = 0
+    for part in BACKUP_PARTITIONS:
+        path = os.path.join(workdir, f"{part}-stock-{stamp}.img")
+        _say(f">> mtk r {part} {path}", on_line)
+        if engine.read_partition(part, path, on_line=on_line) == 0 \
+                and os.path.isfile(path) and os.path.getsize(path) > 0:
+            _say(f"Сохранено: {path}", on_line)
+            got += 1
+        else:
+            _say(f"(раздела {part} нет — пропускаем)", on_line)
+    if got == 0:
+        _say("Ни один раздел не прочитан. Телефон в режиме BROM?", on_line)
+        return 2
+    _say(f"Готово: сохранено разделов — {got}.", on_line)
+    return 0
+
+
+def _latest_stock(workdir: str, part: str) -> Optional[str]:
+    import glob
+
+    files = sorted(glob.glob(os.path.join(workdir, f"{part}-stock-*.img")))
+    return files[-1] if files else None
+
+
+def restore_stock(workdir: Optional[str] = None, assume_yes: bool = False,
+                  on_line: Optional[LineSink] = None) -> int:
+    """Flash the stock backups back to the phone (undo root / undo failed flash)."""
+    from .engine import EngineError, require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+    state = load_state(workdir)
+    partition = state.get("patch_partition", "boot")
+
+    targets = []
+    stock_main = _latest_stock(workdir, partition)
+    if stock_main:
+        targets.append((partition, stock_main))
+    else:
+        for part in ("boot", "init_boot"):
+            p = _latest_stock(workdir, part)
+            if p:
+                targets.append((part, p))
+                break
+    stock_vbmeta = _latest_stock(workdir, "vbmeta")
+    if stock_vbmeta:
+        targets.append(("vbmeta", stock_vbmeta))
+
+    if not targets:
+        _say("В папке данных нет стоковых бэкапов — сначала сделайте бэкап "
+             "(кнопка «Бэкап разделов»).", on_line)
+        return 2
+
+    _say("План отката:", on_line)
+    for part, path in targets:
+        _say(f"  {part} <- {path}", on_line)
+    if not _confirm("Вернуть стоковые разделы на телефон? (BROM)", assume_yes):
+        _say("Отменено.", on_line)
+        return 1
+
+    try:
+        for part, path in targets:
+            _say(f">> mtk w {part} {path}", on_line)
+            if engine.write_partition(part, path, on_line=on_line) != 0:
+                _say(f"запись {part} не удалась", on_line)
+                return 2
+        _say(">> mtk reset", on_line)
+        engine.reset(on_line=on_line)
+    except EngineError as exc:
+        _say(f"error: {exc}", on_line)
+        return 1
+    _say("Готово: стоковые разделы возвращены, телефон перезагружается.", on_line)
+    return 0
