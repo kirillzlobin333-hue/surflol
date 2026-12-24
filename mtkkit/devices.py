@@ -105,7 +105,7 @@ CHIPS: dict[int, str] = {
 
 #: hwcode -> популярные модели телефонов на этом процессоре (для подсказки)
 POPULAR_MODELS: dict[int, str] = {
-    0x0717: "Honor 8C, Huawei Y6 (2019), Huawei Y5 (2019), Xiaomi Redmi 6A",
+    0x0717: "Honor 8S, Honor 8C, Huawei Y6 (2019), Huawei Y5 (2019), Xiaomi Redmi 6A",
     0x0766: "Xiaomi Redmi 8A, Samsung Galaxy A10s, Nokia 2.4",
     0x0707: "Xiaomi Redmi Note 8, Xiaomi Redmi 9, Realme C11",
     0x0788: "OPPO F7, Realme 1, Nokia 5.1 Plus",
