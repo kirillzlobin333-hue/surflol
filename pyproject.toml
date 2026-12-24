@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "GUI/CLI orchestrator for MediaTek Android devices on top of mtkclient, adb and fastboot: bootloader unlock, flashing, Magisk root"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = { text = "Proprietary - All rights reserved" }
 keywords = ["mediatek", "mtk", "android", "bootloader", "root", "fastboot", "mtkclient"]
 dependencies = [
     "pyusb>=1.2",
