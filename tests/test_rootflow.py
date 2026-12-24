@@ -107,3 +107,72 @@ class OneClickRootTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackupRestoreTests(unittest.TestCase):
+    def test_backup_partitions(self):
+        calls = []
+
+        class FakeEngine:
+            def read_partition(self, part, path, **kw):
+                calls.append(("r", part))
+                with open(path, "wb") as fh:
+                    fh.write(b"x" * 100)
+                return 0
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("mtkkit.engine.require_engine", return_value=FakeEngine()):
+                rc = rootflow.backup_partitions(workdir=tmp)
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls, [("r", "boot"), ("r", "init_boot"), ("r", "vbmeta")])
+            import os
+            self.assertEqual(
+                len([f for f in os.listdir(tmp) if f.endswith(".img")]), 3)
+
+    def test_backup_fails_when_nothing_read(self):
+        class FailEngine:
+            def read_partition(self, part, path, **kw):
+                return 1
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("mtkkit.engine.require_engine", return_value=FailEngine()):
+                rc = rootflow.backup_partitions(workdir=tmp)
+        self.assertEqual(rc, 2)
+
+    def test_restore_uses_latest_stock(self):
+        import os
+        import tempfile
+
+        writes = []
+
+        class FakeEngine:
+            def write_partition(self, part, path, **kw):
+                writes.append((part, os.path.basename(path)))
+                return 0
+
+            def reset(self, **kw):
+                writes.append(("reset",))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            open(os.path.join(tmp, "boot-stock-20260101-000000.img"), "wb").write(b"old")
+            open(os.path.join(tmp, "boot-stock-20260202-000000.img"), "wb").write(b"new")
+            open(os.path.join(tmp, "vbmeta-stock-20260202-000000.img"), "wb").write(b"vb")
+            with mock.patch("mtkkit.engine.require_engine", return_value=FakeEngine()):
+                rc = rootflow.restore_stock(workdir=tmp, assume_yes=True)
+            self.assertEqual(rc, 0)
+            self.assertEqual(writes[0], ("boot", "boot-stock-20260202-000000.img"))
+            self.assertEqual(writes[1], ("vbmeta", "vbmeta-stock-20260202-000000.img"))
+            self.assertEqual(writes[2], ("reset",))
+
+    def test_restore_without_backups(self):
+        import tempfile
+
+        class NoEngine:
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("mtkkit.engine.require_engine", return_value=NoEngine()):
+                rc = rootflow.restore_stock(workdir=tmp, assume_yes=True)
+        self.assertEqual(rc, 2)

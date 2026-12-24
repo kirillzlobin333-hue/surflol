@@ -124,6 +124,13 @@ def build_parser() -> argparse.ArgumentParser:
     mg = sub.add_parser("magisk", help="скачать Magisk APK в папку данных")
     mg.add_argument("--force", action="store_true", help="скачать заново")
 
+    bk2 = sub.add_parser("backup", help="бэкап разделов телефона (boot/vbmeta) в папку данных")
+    bk2.add_argument("--workdir", default=None, help="папка данных (по умолчанию из настроек)")
+
+    rs2 = sub.add_parser("restore", help="вернуть стоковые разделы из бэкапа (откат)")
+    rs2.add_argument("--workdir", default=None, help="папка данных (по умолчанию из настроек)")
+    rs2.add_argument("--yes", action="store_true", help="без подтверждения")
+
     au = sub.add_parser("audit", help="проверить телефон на дыры (adb, только чтение)")
     au.add_argument("--json", action="store_true", help="вывод в JSON")
 
@@ -404,6 +411,14 @@ def cmd_audit(args) -> int:
     return 0 if not any(r.status == phoneaudit.FAIL for r in results) else 1
 
 
+def cmd_backup(args) -> int:
+    return rootflow.backup_partitions(workdir=args.workdir)
+
+
+def cmd_restore(args) -> int:
+    return rootflow.restore_stock(workdir=args.workdir, assume_yes=args.yes)
+
+
 def cmd_uninstall(args) -> int:
     from . import selfdelete
 
@@ -448,6 +463,8 @@ def main(argv=None) -> int:
         "reboot": cmd_reboot,
         "fastboot-mode": cmd_fastboot_mode,
         "magisk": cmd_magisk,
+        "backup": cmd_backup,
+        "restore": cmd_restore,
         "audit": cmd_audit,
         "uninstall": cmd_uninstall,
         "root": cmd_root,

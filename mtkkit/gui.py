@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import threading
 import traceback
@@ -84,11 +85,38 @@ class App:
         root.minsize(880, 660)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         _apply_style(root)
+        self._set_icon(root)
+        self._logfile = self._open_logfile()
 
         self._build()
         self._poll_status()
         self._poll_log()
         self.log_line("Добро пожаловать! Начните со вкладки «1. Подключение».")
+
+    # -- icon & logfile -------------------------------------------------------
+
+    def _set_icon(self, root: "tk.Tk") -> None:
+        try:
+            img = tk.PhotoImage(width=32, height=32)
+            img.put("#12263f", to=(0, 0, 32, 32))
+            img.put("#2e7d32", to=(6, 6, 26, 26))
+            img.put("#eef2f7", to=(13, 4, 19, 28))   # vertical bar
+            img.put("#eef2f7", to=(4, 13, 28, 19))   # horizontal bar -> "плюс"
+            root.iconphoto(True, img)
+            self._icon = img  # keep a reference
+        except Exception:
+            pass
+
+    def _open_logfile(self):
+        try:
+            from . import config
+
+            path = os.path.join(config.workdir(), "mtkkit.log")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(f"\n=== mtkkit {__version__} session started ===\n")
+            return path
+        except Exception:
+            return None
 
     # -- layout -------------------------------------------------------------
 
@@ -98,13 +126,15 @@ class App:
         ttk.Label(header, text="mtkkit — разблокировка и рут для телефонов MediaTek",
                   style="Header.TLabel").pack(side="left")
         ttk.Label(header, text=f"версия {__version__}",
-                  style="HeaderSmall.TLabel").pack(side="right")
+                  style="HeaderSmall.TLabel").pack(side="right", padx=(0, 12))
+        ttk.Button(header, text="О программе", command=self.on_about).pack(side="right")
 
         statusbar = ttk.Frame(self.root, padding=(16, 8))
         statusbar.pack(fill="x")
         self.status_var = tk.StringVar(value="Проверяю подключение...")
-        ttk.Label(statusbar, textvariable=self.status_var, style="Status.TLabel",
-                  wraplength=700).pack(side="left")
+        self.status_label = ttk.Label(statusbar, textvariable=self.status_var,
+                                      style="Status.TLabel", wraplength=700)
+        self.status_label.pack(side="left")
         ttk.Button(statusbar, text="⟳ Обновить", command=self._poll_status).pack(side="right")
 
         workrow = ttk.Frame(self.root, padding=(16, 0))
@@ -125,7 +155,12 @@ class App:
 
         bottom = ttk.Frame(self.root, padding=(16, 4))
         bottom.pack(fill="both")
-        ttk.Label(bottom, text="Журнал (что делает программа):", font=FONT).pack(anchor="w")
+        jhead = ttk.Frame(bottom)
+        jhead.pack(fill="x")
+        ttk.Label(jhead, text="Журнал (что делает программа):", font=FONT).pack(side="left")
+        self.progress = ttk.Progressbar(jhead, mode="indeterminate", length=160)
+        self.progress.pack(side="left", padx=10)
+        ttk.Button(jhead, text="⧉ Копировать журнал", command=self.on_copy_log).pack(side="right")
         logframe = ttk.Frame(bottom)
         logframe.pack(fill="both", expand=False)
         self.log_widget = tk.Text(logframe, height=9, wrap="word", state="disabled",
@@ -134,6 +169,10 @@ class App:
                                   relief="flat", padx=8, pady=6)
         scroll = ttk.Scrollbar(logframe, command=self.log_widget.yview)
         self.log_widget.configure(yscrollcommand=scroll.set)
+        self.log_widget.tag_configure("err", foreground="#ff8a80")
+        self.log_widget.tag_configure("step", foreground="#82b1ff")
+        self.log_widget.tag_configure("ok", foreground="#a5d6a7")
+        self.log_widget.tag_configure("plain", foreground="#d5e3f5")
         self.log_widget.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
@@ -240,6 +279,17 @@ class App:
         ttk.Button(row2, text="Установить Magisk на телефон",
                    command=self.on_install_magisk).pack(side="left", padx=4)
         ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
+        ttk.Label(tab, text="Бэкап и откат (страховка):", font=FONT).pack(anchor="w")
+        row3 = ttk.Frame(tab)
+        row3.pack(anchor="w", pady=8)
+        ttk.Button(row3, text="Бэкап разделов телефона", command=self.on_backup).pack(side="left", padx=4)
+        ttk.Button(row3, text="Вернуть стоковый boot (откат)",
+                   command=self.on_restore).pack(side="left", padx=4)
+        self._hint(tab,
+                   "Бэкап сохраняет заводские boot/init_boot/vbmeta в папку данных. "
+                   "«Откат» возвращает их на телефон — выручает, если после рута "
+                   "что-то пошло не так. Обе кнопки требуют телефон в режиме BROM.")
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
         ttk.Label(tab, text="Если программа больше не нужна:", font=FONT).pack(anchor="w")
         ttk.Button(tab, text="  Удалить программу с компьютера  ",
                    style="Red.TButton", command=self.on_uninstall).pack(anchor="w", pady=8)
@@ -285,6 +335,14 @@ class App:
 
     def log_line(self, msg: str) -> None:
         self.q.put(msg)
+        if self._logfile:
+            try:
+                from datetime import datetime
+
+                with open(self._logfile, "a", encoding="utf-8") as fh:
+                    fh.write(f"{datetime.now():%H:%M:%S} {msg}\n")
+            except OSError:
+                pass
 
     def _poll_log(self) -> None:
         try:
@@ -296,8 +354,23 @@ class App:
                 if isinstance(msg, tuple) and msg and msg[0] == "__AUDIT__":
                     self._show_audit_results(msg[1])
                     continue
+                if isinstance(msg, str) and msg.startswith("__BUSY__"):
+                    if msg.endswith("1"):
+                        self.progress.start(12)
+                    else:
+                        self.progress.stop()
+                    continue
                 self.log_widget.configure(state="normal")
-                self.log_widget.insert(END, msg + "\n")
+                low = msg.lower()
+                if low.startswith("ошибка") or "error" in low[:20]:
+                    tag = "err"
+                elif msg.startswith("———"):
+                    tag = "step"
+                elif any(k in low for k in ("готово", "сохранено", "установлен", "скачан")):
+                    tag = "ok"
+                else:
+                    tag = "plain"
+                self.log_widget.insert(END, msg + "\n", (tag,))
                 self.log_widget.see(END)
                 self.log_widget.configure(state="disabled")
         except queue.Empty:
@@ -332,6 +405,11 @@ class App:
 
     def _apply_status(self, text: str) -> None:
         self.status_var.set(text)
+        connected = "ничего не подключено" not in text
+        try:
+            self.status_label.configure(foreground=(GREEN if connected else GREY))
+        except Exception:
+            pass
 
     def _current_workdir(self) -> str:
         from . import config
@@ -368,6 +446,7 @@ class App:
 
         def work():
             self.busy = True
+            self.q.put("__BUSY__1")
             self.q.put(f"——— {title} ———")
             try:
                 fn()
@@ -376,6 +455,7 @@ class App:
                 log.debug("worker error:\n%s", traceback.format_exc())
             finally:
                 self.busy = False
+                self.q.put("__BUSY__0")
                 self.q.put("——— готово ———")
 
         threading.Thread(target=work, daemon=True).start()
@@ -611,6 +691,65 @@ class App:
                                         partition=partition)
 
         self.run_bg("рут, шаг 3: прошивка", work)
+
+    # -- backup / restore ------------------------------------------------------
+
+    def on_backup(self) -> None:
+        if not messagebox.askyesno(
+            "mtkkit",
+            "Бэкап разделов (boot, init_boot, vbmeta) через BROM.\n"
+            "Телефон должен быть ВЫКЛЮЧЕН и подключён с зажатой громкостью.\n\n"
+            "Продолжить?",
+        ):
+            return
+
+        def work():
+            rootflow.backup_partitions(on_line=self.q.put)
+
+        self.run_bg("бэкап разделов", work)
+
+    def on_restore(self) -> None:
+        if not messagebox.askyesno(
+            "mtkkit",
+            "ВЕРНУТЬ СТОКОВЫЕ РАЗДЕЛЫ ИЗ БЭКАПА\n\n"
+            "Телефон должен быть в режиме BROM. Стоковые образы из папки данных\n"
+            "будут прошиты обратно на телефон (откат рута/неудачной прошивки).\n\n"
+            "Продолжить?",
+        ):
+            return
+
+        def work():
+            rootflow.restore_stock(assume_yes=True, on_line=self.q.put)
+
+        self.run_bg("откат на стоковые разделы", work)
+
+    # -- about / copy log -------------------------------------------------------
+
+    def on_about(self) -> None:
+        messagebox.showinfo(
+            "О программе",
+            f"mtkkit {__version__}\n\n"
+            "Разблокировка загрузчика, рут через Magisk, прошивка и проверка "
+            "телефонов на MediaTek.\n\n"
+            "Авторская разработка: © 2026 kirillzlobin333-hue. Все права защищены.\n"
+            "Копирование и изменение файлов без разрешения автора запрещено.\n\n"
+            "Использует: mtkclient (© B.Kerler, GPL-3.0), Magisk (© topjohnwu, "
+            "GPL-3.0), adb (© Google, Apache-2.0).\n\n"
+            "Только для своих устройств."
+        )
+
+    def on_copy_log(self) -> None:
+        text = self.log_widget.get("1.0", END).strip()
+        if not text:
+            messagebox.showinfo("mtkkit", "Журнал пока пуст.")
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        messagebox.showinfo(
+            "mtkkit",
+            "Журнал скопирован в буфер обмена.\n"
+            "Его можно вставить в письмо/сообщение, если нужна помощь."
+        )
 
     # -- magisk --------------------------------------------------------------
 

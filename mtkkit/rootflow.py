@@ -758,3 +758,95 @@ def oneclick_root(workdir: Optional[str] = None, on_line: Optional[LineSink] = N
     wait_for_brom(on_line=on_line)
 
     return brom_flash_patched(patched, on_line=on_line, partition=partition)
+
+
+# ---------------------------------------------------------------------------
+# Backup / restore: one-button safety net
+# ---------------------------------------------------------------------------
+
+BACKUP_PARTITIONS = ("boot", "init_boot", "vbmeta")
+
+
+def backup_partitions(workdir: Optional[str] = None,
+                      on_line: Optional[LineSink] = None) -> int:
+    """Dump boot / init_boot / vbmeta from the phone (via BROM engine) to the
+    data folder. The safety net before any flashing."""
+    from .engine import require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+    os.makedirs(workdir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    got = 0
+    for part in BACKUP_PARTITIONS:
+        path = os.path.join(workdir, f"{part}-stock-{stamp}.img")
+        _say(f">> mtk r {part} {path}", on_line)
+        if engine.read_partition(part, path, on_line=on_line) == 0 \
+                and os.path.isfile(path) and os.path.getsize(path) > 0:
+            _say(f"Сохранено: {path}", on_line)
+            got += 1
+        else:
+            _say(f"(раздела {part} нет — пропускаем)", on_line)
+    if got == 0:
+        _say("Ни один раздел не прочитан. Телефон в режиме BROM?", on_line)
+        return 2
+    _say(f"Готово: сохранено разделов — {got}.", on_line)
+    return 0
+
+
+def _latest_stock(workdir: str, part: str) -> Optional[str]:
+    import glob
+
+    files = sorted(glob.glob(os.path.join(workdir, f"{part}-stock-*.img")))
+    return files[-1] if files else None
+
+
+def restore_stock(workdir: Optional[str] = None, assume_yes: bool = False,
+                  on_line: Optional[LineSink] = None) -> int:
+    """Flash the stock backups back to the phone (undo root / undo failed flash)."""
+    from .engine import EngineError, require_engine
+
+    engine = require_engine()
+    workdir = workdir or config.workdir()
+    state = load_state(workdir)
+    partition = state.get("patch_partition", "boot")
+
+    targets = []
+    stock_main = _latest_stock(workdir, partition)
+    if stock_main:
+        targets.append((partition, stock_main))
+    else:
+        for part in ("boot", "init_boot"):
+            p = _latest_stock(workdir, part)
+            if p:
+                targets.append((part, p))
+                break
+    stock_vbmeta = _latest_stock(workdir, "vbmeta")
+    if stock_vbmeta:
+        targets.append(("vbmeta", stock_vbmeta))
+
+    if not targets:
+        _say("В папке данных нет стоковых бэкапов — сначала сделайте бэкап "
+             "(кнопка «Бэкап разделов»).", on_line)
+        return 2
+
+    _say("План отката:", on_line)
+    for part, path in targets:
+        _say(f"  {part} <- {path}", on_line)
+    if not _confirm("Вернуть стоковые разделы на телефон? (BROM)", assume_yes):
+        _say("Отменено.", on_line)
+        return 1
+
+    try:
+        for part, path in targets:
+            _say(f">> mtk w {part} {path}", on_line)
+            if engine.write_partition(part, path, on_line=on_line) != 0:
+                _say(f"запись {part} не удалась", on_line)
+                return 2
+        _say(">> mtk reset", on_line)
+        engine.reset(on_line=on_line)
+    except EngineError as exc:
+        _say(f"error: {exc}", on_line)
+        return 1
+    _say("Готово: стоковые разделы возвращены, телефон перезагружается.", on_line)
+    return 0
