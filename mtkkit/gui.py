@@ -18,7 +18,7 @@ from tkinter import END, filedialog, messagebox, simpledialog, ttk
 
 from . import __version__
 from . import engine as engine_mod
-from . import phoneaudit, rootflow, selfdelete
+from . import hints, phoneaudit, rootflow, selfdelete
 from . import transport as T
 
 log = logging.getLogger("mtkkit.gui")
@@ -360,14 +360,6 @@ class App:
 
     def log_line(self, msg: str) -> None:
         self.q.put(msg)
-        if self._logfile:
-            try:
-                from datetime import datetime
-
-                with open(self._logfile, "a", encoding="utf-8") as fh:
-                    fh.write(f"{datetime.now():%H:%M:%S} {msg}\n")
-            except OSError:
-                pass
 
     def _poll_log(self) -> None:
         try:
@@ -388,17 +380,30 @@ class App:
                     else:
                         self.progress.stop()
                     continue
+                # the ORIGINAL text always goes to the log file
+                if self._logfile:
+                    try:
+                        from datetime import datetime
+
+                        with open(self._logfile, "a", encoding="utf-8") as fh:
+                            fh.write(f"{datetime.now():%H:%M:%S} {msg}\n")
+                    except OSError:
+                        pass
+                # known English engine messages are shown in Russian
+                ru = hints.translate(msg)
+                shown = ru if ru is not None else msg
                 self.log_widget.configure(state="normal")
-                low = msg.lower()
+                low = shown.lower()
                 if low.startswith("ошибка") or "error" in low[:20]:
                     tag = "err"
-                elif msg.startswith("———"):
+                elif shown.startswith("———") or shown.startswith("📖"):
                     tag = "step"
-                elif any(k in low for k in ("готово", "сохранено", "установлен", "скачан")):
+                elif any(k in low for k in ("готово", "сохранено", "установлен",
+                                            "скачан", "✓")):
                     tag = "ok"
                 else:
                     tag = "plain"
-                self.log_widget.insert(END, msg + "\n", (tag,))
+                self.log_widget.insert(END, shown + "\n", (tag,))
                 self.log_widget.see(END)
                 self.log_widget.configure(state="disabled")
         except queue.Empty:
