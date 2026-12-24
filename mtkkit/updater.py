@@ -24,10 +24,11 @@ TARBALL_URL = f"https://codeload.github.com/{REPO}/tar.gz/refs/heads/{BRANCH}"
 USER_AGENT = "mtkkit-updater"
 
 #: replaced in place on update
-PROGRAM_FILES = ("README.md", "requirements.txt", "pyproject.toml")
+PROGRAM_FILES = ("README.md", "requirements.txt", "pyproject.toml", "launch.py")
 PROGRAM_DIRS = ("mtkkit",)
-#: launchers are replaced via *.new files (they may be in use by the shell)
-LAUNCHERS = ("run.bat", "run.sh")
+#: launchers are replaced via *.new files (they may be in use while running;
+#: mtkkit.exe swaps its own *.new file in on the next start)
+LAUNCHERS = ("run.bat", "run.sh", "mtkkit.exe")
 #: never touched by the updater
 PROTECTED = (".venv", "venv", "engine", "mtkkit.json", "mtkkit-backup", "logs")
 
