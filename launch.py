@@ -44,6 +44,25 @@ def die(msg, code=1):
     raise SystemExit(code)
 
 
+def ensure_shortcut(here):
+    """Один раз тихо создать ярлык surflol на рабочем столе."""
+    if os.name != "nt":
+        return
+    marker = os.path.join(here, ".shortcut-done")
+    if os.path.exists(marker):
+        return
+    try:
+        sys.path.insert(0, here)
+        from mtkkit.shortcut import create_desktop_shortcut
+
+        create_desktop_shortcut(here)
+        say("[i] Ярлык surflol создан на рабочем столе - запускайте оттуда.")
+        with open(marker, "w") as fh:
+            fh.write("1")
+    except Exception:
+        pass  # не критично - ярлык можно создать и кнопкой в программе
+
+
 def main():
     setup_console()
     here = os.path.dirname(os.path.abspath(__file__))
@@ -58,12 +77,31 @@ def main():
             "    и запускайте surflol.exe уже оттуда.")
 
     say("[i] Python %s (%s)" % (sys.version.split()[0], sys.executable))
+    ensure_shortcut(here)
 
     # 1) virtual environment
     if os.name == "nt":
         venv_py = os.path.join(here, ".venv", "Scripts", "python.exe")
     else:
         venv_py = os.path.join(here, ".venv", "bin", "python")
+    setup_marker = os.path.join(here, ".setup-done")
+
+    # ---- быстрый запуск: всё уже установлено -> сразу открываем окно ----
+    if os.path.exists(venv_py) and os.path.exists(setup_marker):
+        say("[i] Быстрый запуск...")
+        rc = subprocess.call([venv_py, "-m", "mtkkit", "gui"])
+        if rc != 0:
+            # что-то сломалось - в следующий раз переустановим зависимости
+            try:
+                os.remove(setup_marker)
+            except OSError:
+                pass
+        # обновления тихо подтягиваются уже ПОСЛЕ закрытия программы,
+        # чтобы окно открывалось мгновенно
+        subprocess.call([venv_py, "-m", "mtkkit", "update", "--auto"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return rc
+
     if not os.path.exists(venv_py):
         say("[i] Создаю окружение Python (самый первый запуск)...")
         subprocess.call([sys.executable, "-m", "venv", ".venv"])
@@ -82,13 +120,16 @@ def main():
 
     # 3) engine + Magisk
     say("[i] Устанавливаю движок и Magisk...")
-    subprocess.call([venv_py, "-m", "mtkkit", "setup", "--yes"])
+    rc_setup = subprocess.call([venv_py, "-m", "mtkkit", "setup", "--yes"])
 
     # 4) self-update (quiet, never blocks the launch)
     say("[i] Проверяю обновления программы...")
     subprocess.call([venv_py, "-m", "mtkkit", "update", "--auto"])
 
     # 5) run the program itself
+    if rc_setup == 0:
+        with open(setup_marker, "w") as fh:
+            fh.write("1")  # следующие запуски будут мгновенными
     say("[i] Запускаю surflol...")
     rc = subprocess.call([venv_py, "-m", "mtkkit", "gui"])
     if rc != 0:
