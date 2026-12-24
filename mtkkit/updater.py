@@ -175,7 +175,19 @@ def apply_update(on_line: Optional[Progress] = None) -> bool:
         for name in PROGRAM_FILES:
             s = os.path.join(src, name)
             if os.path.isfile(s):
-                shutil.copy2(s, os.path.join(target, name))
+                d = os.path.join(target, name)
+                deps_changed = (name == "requirements.txt" and os.path.isfile(d)
+                                and open(d, "rb").read() != open(s, "rb").read())
+                shutil.copy2(s, d)
+                if deps_changed:
+                    # состав зависимостей изменился - пусть при следующем
+                    # запуске они переустановятся (быстрый запуск отключится)
+                    marker = os.path.join(target, ".setup-done")
+                    try:
+                        os.remove(marker)
+                    except OSError:
+                        pass
+                    say("  зависимости изменились - они обновятся при следующем запуске")
                 updated += 1
         for name in LAUNCHERS:
             s = os.path.join(src, name)

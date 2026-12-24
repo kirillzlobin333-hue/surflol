@@ -314,6 +314,8 @@ class App:
         row = ttk.Frame(tab)
         row.pack(anchor="w", pady=8)
         ttk.Button(row, text="Установить движок mtkclient", command=self.on_setup).pack(side="left", padx=4)
+        ttk.Button(row, text="Ярлык на рабочем столе",
+                   command=self.on_create_shortcut).pack(side="left", padx=4)
         ttk.Button(row, text="Скачать Magisk APK", command=self.on_download_magisk).pack(side="left", padx=4)
         row2 = ttk.Frame(tab)
         row2.pack(anchor="w", pady=2)
@@ -882,6 +884,21 @@ class App:
         ttk.Button(win, text="Закрыть", command=win.destroy).pack(pady=14)
         win.transient(self.root)
         win.grab_set()
+
+    def on_create_shortcut(self) -> None:
+        program_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        try:
+            from .shortcut import create_desktop_shortcut
+
+            path = create_desktop_shortcut(program_dir)
+            messagebox.showinfo(
+                "surflol",
+                "Готово! Ярлык surflol создан на рабочем столе.\n\n"
+                "Теперь запускайте программу прямо оттуда — с котёнком.",
+            )
+            self.log_line(f"Ярлык создан: {path}")
+        except Exception as exc:
+            messagebox.showerror("surflol", f"Не удалось создать ярлык: {exc}")
 
     def on_clear_log(self) -> None:
         self.log_widget.configure(state="normal")

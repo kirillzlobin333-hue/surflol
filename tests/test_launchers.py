@@ -74,6 +74,12 @@ class LauncherTests(unittest.TestCase):
             source = fh.read()
         compile(source, path, "exec")  # raises SyntaxError if broken
 
+    def test_launch_py_has_fast_start_and_shortcut(self):
+        data = read_bytes("launch.py").decode("utf-8")
+        self.assertIn(".setup-done", data, "instant-launch fast path missing")
+        self.assertIn(".shortcut-done", data, "desktop shortcut creation missing")
+        self.assertIn("update", data)  # updates still pulled after the GUI closes
+
     def test_launcher_source_is_kept(self):
         # the C source must stay in the repo so the exe can be rebuilt
         self.assertTrue(os.path.exists(os.path.join(ROOT, "launcher.c")))

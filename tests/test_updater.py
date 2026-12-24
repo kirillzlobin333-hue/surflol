@@ -109,6 +109,39 @@ class ApplyTests(unittest.TestCase):
             self.assertIn("precious", open(os.path.join(prog, ".venv")).read())
             self.assertIn("workdir", open(os.path.join(prog, "mtkkit.json")).read())
 
+    def test_requirements_change_resets_setup_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "prog")
+            os.makedirs(os.path.join(prog, "mtkkit"))
+            open(os.path.join(prog, "mtkkit", "gui.py"), "w").write("# old\n")
+            open(os.path.join(prog, "requirements.txt"), "w").write("old-dep==1\n")
+            marker = os.path.join(prog, ".setup-done")
+            open(marker, "w").write("1")
+
+            tarball = os.path.join(tmp, "update.tar.gz")
+            src_dir = os.path.join(tmp, "src")
+            root = os.path.join(src_dir, "surflol-main")
+            os.makedirs(os.path.join(root, "mtkkit"))
+            open(os.path.join(root, "mtkkit", "gui.py"), "w").write("# new\n")
+            open(os.path.join(root, "requirements.txt"), "w").write("new-dep==2\n")
+            with tarfile.open(tarball, "w:gz") as tf:
+                tf.add(root, arcname="surflol-main")
+
+            def fake_download(dest_dir, progress=None):
+                import shutil
+                dest = os.path.join(dest_dir, "update.tar.gz")
+                shutil.copyfile(tarball, dest)
+                return dest
+
+            with mock.patch.object(updater, "_download_tarball", fake_download), \
+                 mock.patch("mtkkit.selfdelete.program_dir", return_value=prog):
+                updater.apply_update()
+
+            self.assertFalse(os.path.exists(marker),
+                             "marker must be removed when requirements change")
+            self.assertIn("new-dep==2",
+                          open(os.path.join(prog, "requirements.txt")).read())
+
     def test_auto_update_quiet_when_offline(self):
         with mock.patch.object(updater, "check_for_update",
                                side_effect=updater.UpdateError("no net")):
