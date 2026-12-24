@@ -131,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
     rs2.add_argument("--workdir", default=None, help="папка данных (по умолчанию из настроек)")
     rs2.add_argument("--yes", action="store_true", help="без подтверждения")
 
+    up = sub.add_parser("update", help="обновить программу до новой версии с GitHub")
+    up.add_argument("--check", action="store_true", help="только проверить наличие")
+    up.add_argument("--auto", action="store_true",
+                    help="обновить молча, если есть новая версия (для run.bat)")
+
     au = sub.add_parser("audit", help="проверить телефон на дыры (adb, только чтение)")
     au.add_argument("--json", action="store_true", help="вывод в JSON")
 
@@ -419,6 +424,36 @@ def cmd_restore(args) -> int:
     return rootflow.restore_stock(workdir=args.workdir, assume_yes=args.yes)
 
 
+def cmd_update(args) -> int:
+    from . import updater
+
+    if args.auto:
+        updated = updater.auto_update()
+        if updated:
+            print("Программа обновлена до новой версии.")
+        return 0  # never block the launcher
+
+    try:
+        info = updater.check_for_update()
+    except updater.UpdateError as exc:
+        print(f"error: {exc}")
+        return 1
+    print(f"Ваша версия: {info['local']}  |  на GitHub: {info['remote']}")
+    if not info["available"]:
+        print("У вас последняя версия — обновление не нужно.")
+        return 0
+    if args.check:
+        print("Доступно обновление! Запустите: mtkkit update")
+        return 0
+    try:
+        updater.apply_update()
+    except updater.UpdateError as exc:
+        print(f"error: {exc}")
+        return 1
+    print("Готово! Перезапустите программу, чтобы обновление вступило в силу.")
+    return 0
+
+
 def cmd_uninstall(args) -> int:
     from . import selfdelete
 
@@ -465,6 +500,7 @@ def main(argv=None) -> int:
         "magisk": cmd_magisk,
         "backup": cmd_backup,
         "restore": cmd_restore,
+        "update": cmd_update,
         "audit": cmd_audit,
         "uninstall": cmd_uninstall,
         "root": cmd_root,

@@ -92,6 +92,24 @@ class App:
         self._poll_status()
         self._poll_log()
         self.log_line("Добро пожаловать! Начните со вкладки «1. Подключение».")
+        self._check_update_quietly()
+
+    def _check_update_quietly(self) -> None:
+        """Once at startup: quietly ask GitHub if a newer version exists."""
+        def work():
+            from . import updater
+
+            try:
+                info = updater.check_for_update()
+            except Exception:
+                return
+            if info.get("available"):
+                self.q.put(f"Доступна новая версия программы: {info['remote']} "
+                           f"(у вас {info['local']}). Нажмите «⟳ Обновить программу» "
+                           f"вверху окна.")
+                self.q.put("__UPDATEAVAIL__")
+
+        threading.Thread(target=work, daemon=True).start()
 
     # -- icon & logfile -------------------------------------------------------
 
@@ -127,6 +145,9 @@ class App:
                   style="Header.TLabel").pack(side="left")
         ttk.Label(header, text=f"версия {__version__}",
                   style="HeaderSmall.TLabel").pack(side="right", padx=(0, 12))
+        self.update_btn = ttk.Button(header, text="⟳ Обновить программу",
+                                     command=self.on_update)
+        self.update_btn.pack(side="right", padx=(0, 8))
         ttk.Button(header, text="О программе", command=self.on_about).pack(side="right")
 
         statusbar = ttk.Frame(self.root, padding=(16, 8))
@@ -353,6 +374,9 @@ class App:
                     continue
                 if isinstance(msg, tuple) and msg and msg[0] == "__AUDIT__":
                     self._show_audit_results(msg[1])
+                    continue
+                if isinstance(msg, str) and msg == "__UPDATEAVAIL__":
+                    self.update_btn.configure(text="⟳ Обновить (новая версия!)")
                     continue
                 if isinstance(msg, str) and msg.startswith("__BUSY__"):
                     if msg.endswith("1"):
@@ -691,6 +715,46 @@ class App:
                                         partition=partition)
 
         self.run_bg("рут, шаг 3: прошивка", work)
+
+    # -- self-update ------------------------------------------------------------
+
+    def on_update(self) -> None:
+        def work():
+            from . import updater
+
+            try:
+                info = updater.check_for_update()
+            except updater.UpdateError as exc:
+                self.q.put(f"Не удалось проверить обновления: {exc}")
+                return
+            if not info["available"]:
+                self.q.put(f"У вас последняя версия ({info['local']}). Обновление не нужно.")
+                return
+            self.q.put(f"Доступна новая версия: {info['remote']} (у вас {info['local']}).")
+            self.q.put("Обновляю ...")
+            try:
+                updater.apply_update(on_line=self.q.put)
+            except updater.UpdateError as exc:
+                self.q.put(f"ОШИБКА обновления: {exc}")
+                return
+            self.q.put("Обновление установлено!")
+
+            def ask_restart():
+                if messagebox.askyesno(
+                    "mtkkit",
+                    "Обновление установлено!\n\nПерезапустить программу сейчас, "
+                    "чтобы новая версия заработала?",
+                ):
+                    try:
+                        updater.restart_program()
+                    except Exception as exc:
+                        self.q.put(f"Не удалось перезапустить: {exc}")
+                        return
+                    self.root.destroy()
+
+            self.root.after(0, ask_restart)
+
+        self.run_bg("обновление программы", work)
 
     # -- backup / restore ------------------------------------------------------
 
