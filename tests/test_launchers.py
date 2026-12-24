@@ -1,0 +1,82 @@
+"""Regression guards for the Windows launchers.
+
+History of bugs these tests protect against:
+1) run.bat shipped with Unix (LF) line endings - cmd.exe cannot find
+   labels/blocks in LF-only batch files, the window flashed and closed.
+2) run.bat contained non-ASCII (UTF-8 Cyrillic) bytes and 'chcp 65001' -
+   on some Windows versions that makes cmd.exe abort the batch instantly.
+   Now both .bat files are strictly ASCII + CRLF, and all Russian text
+   lives in mtkkit.exe / launch.py, where encodings are fully controlled.
+"""
+
+import os
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def read_bytes(name):
+    with open(os.path.join(ROOT, name), "rb") as fh:
+        return fh.read()
+
+
+class LauncherTests(unittest.TestCase):
+    def _assert_safe_bat(self, name):
+        data = read_bytes(name)
+        self.assertTrue(data, name + " is empty")
+        # CRLF line endings only - never a bare LF
+        self.assertIn(b"\r\n", data, name + " must use Windows CRLF line endings")
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""),
+                         name + " contains bare LF endings - cmd.exe would break")
+        # strictly ASCII - no codepage can ever break the parsing
+        bad = [b for b in data if b > 127]
+        self.assertFalse(bad, name + " must be ASCII-only (found non-ASCII bytes)")
+        # and no 'chcp' - changing the codepage mid-batch is unsafe too
+        self.assertNotIn(b"chcp", data.lower(),
+                         name + " must not use chcp (unsafe inside batch files)")
+
+    def test_run_bat_is_safe(self):
+        self._assert_safe_bat("run.bat")
+
+    def test_russian_launcher_is_safe(self):
+        self._assert_safe_bat("ЗАПУСТИТЬ.bat")
+
+    def test_run_bat_delegates_to_exe(self):
+        data = read_bytes("run.bat")
+        self.assertIn(b"mtkkit.exe", data)
+        self.assertIn(b"launch.py", data)
+        self.assertIn(b"pause", data, "the window must never close silently")
+
+    def test_mtkkit_exe_is_real_windows_program(self):
+        data = read_bytes("mtkkit.exe")
+        self.assertGreater(len(data), 20000, "mtkkit.exe looks truncated")
+        self.assertEqual(data[:2], b"MZ", "mtkkit.exe is not a Windows executable")
+        pe_off = int.from_bytes(data[0x3c:0x40], "little")
+        self.assertEqual(data[pe_off:pe_off + 4], b"PE\x00\x00",
+                         "mtkkit.exe has no PE header")
+        machine = int.from_bytes(data[pe_off + 4:pe_off + 6], "little")
+        self.assertEqual(machine, 0x8664, "mtkkit.exe must be x64")
+
+    def test_launch_py_exists_and_compiles(self):
+        path = os.path.join(ROOT, "launch.py")
+        self.assertTrue(os.path.exists(path))
+        with open(path, "rb") as fh:
+            source = fh.read()
+        compile(source, path, "exec")  # raises SyntaxError if broken
+
+    def test_launcher_source_is_kept(self):
+        # the C source must stay in the repo so the exe can be rebuilt
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "launcher.c")))
+
+    def test_gitattributes_protects_bat_endings(self):
+        data = read_bytes(".gitattributes").decode("utf-8")
+        self.assertIn("*.bat -text", data)
+
+    def test_run_sh_uses_lf_and_launch_py(self):
+        data = read_bytes("run.sh")
+        self.assertNotIn(b"\r\n", data)
+        self.assertIn(b"launch.py", data)
+
+
+if __name__ == "__main__":
+    unittest.main()

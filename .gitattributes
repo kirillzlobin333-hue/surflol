@@ -1,0 +1,6 @@
+# Windows batch files MUST keep CRLF line endings: with Unix LF endings
+# cmd.exe cannot find labels/blocks and the window closes instantly.
+# -text = store and serve the bytes exactly as committed.
+*.bat -text
+*.cmd -text
+run.sh text eol=lf
