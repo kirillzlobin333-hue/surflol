@@ -103,6 +103,11 @@ class DeviceInfo:
             lines.append(f"ME ID:          {self.meid.hex()}")
         if self.socid:
             lines.append(f"SoC ID:         {self.socid.hex()}")
+        from .devices import popular_models
+
+        models = popular_models(self.hwcode)
+        if models:
+            lines.append(f"Similar phones: {models}")
         return "\n".join(lines)
 
 

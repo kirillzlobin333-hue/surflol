@@ -103,6 +103,23 @@ CHIPS: dict[int, str] = {
 }
 
 
+#: hwcode -> популярные модели телефонов на этом процессоре (для подсказки)
+POPULAR_MODELS: dict[int, str] = {
+    0x0717: "Honor 8S, Honor 8C, Huawei Y6 (2019), Huawei Y5 (2019), Xiaomi Redmi 6A",
+    0x0766: "Xiaomi Redmi 8A, Samsung Galaxy A10s, Nokia 2.4",
+    0x0707: "Xiaomi Redmi Note 8, Xiaomi Redmi 9, Realme C11",
+    0x0788: "OPPO F7, Realme 1, Nokia 5.1 Plus",
+    0x0699: "Nokia 1, Honor 7A",
+    0x0989: "Xiaomi Redmi Note 10 5G, POCO M3 Pro 5G",
+    0x1066: "Xiaomi Redmi Note 11S",
+}
+
+
+def popular_models(hwcode: int) -> Optional[str]:
+    """Известные популярные телефоны на этом процессоре (или None)."""
+    return POPULAR_MODELS.get(hwcode)
+
+
 def chip_name(hwcode: int) -> Optional[str]:
     """Return the SoC name for a hardware code, or None if unknown."""
     return CHIPS.get(hwcode)
