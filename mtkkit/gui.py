@@ -165,6 +165,8 @@ class App:
         ttk.Label(workrow, textvariable=self.workdir_var, foreground=ACCENT,
                   font=FONT_HINT).pack(side="left", padx=6)
         ttk.Button(workrow, text="Выбрать папку...", command=self.on_choose_workdir).pack(side="left")
+        ttk.Button(workrow, text="📂 Открыть папку данных",
+                   command=self.on_open_workdir).pack(side="left", padx=(6, 0))
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True, padx=12, pady=8)
@@ -182,6 +184,8 @@ class App:
         self.progress = ttk.Progressbar(jhead, mode="indeterminate", length=160)
         self.progress.pack(side="left", padx=10)
         ttk.Button(jhead, text="⧉ Копировать журнал", command=self.on_copy_log).pack(side="right")
+        ttk.Button(jhead, text="Открыть файл журнала",
+                   command=self.on_open_logfile).pack(side="right", padx=(0, 8))
         logframe = ttk.Frame(bottom)
         logframe.pack(fill="both", expand=False)
         self.log_widget = tk.Text(logframe, height=9, wrap="word", state="disabled",
@@ -460,6 +464,39 @@ class App:
             return
         self.workdir_var.set(self._current_workdir())
         self.log_line(f"Папка данных: {self._current_workdir()}")
+
+    def _open_path(self, path: str) -> None:
+        """Open a file/folder in the system file manager (best effort)."""
+        import subprocess
+        import sys
+
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as exc:
+            messagebox.showerror("mtkkit", f"Не удалось открыть: {exc}")
+
+    def on_open_workdir(self) -> None:
+        from . import config
+
+        try:
+            path = config.workdir()
+            os.makedirs(path, exist_ok=True)
+        except (OSError, RuntimeError) as exc:
+            messagebox.showerror("mtkkit", f"Папка данных не задана: {exc}")
+            return
+        self.log_line(f"Открываю папку данных: {path}")
+        self._open_path(path)
+
+    def on_open_logfile(self) -> None:
+        if self._logfile and os.path.exists(self._logfile):
+            self._open_path(self._logfile)
+        else:
+            messagebox.showinfo("mtkkit", "Файл журнала ещё не создан.")
 
     # -- worker helper ------------------------------------------------------
 
