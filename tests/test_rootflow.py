@@ -279,3 +279,60 @@ class SideloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeFastbootForGsi:
+    def __init__(self, erase_exc=None, flash_exc=None):
+        self.calls = []
+        self.erase_exc = erase_exc
+        self.flash_exc = flash_exc
+
+    def slot_suffix(self):
+        return ""
+
+    def is_ab(self):
+        return False
+
+    def erase(self, part):
+        self.calls.append(("erase", part))
+        if self.erase_exc:
+            raise self.erase_exc
+
+    def flash_file(self, part, path, progress=None):
+        self.calls.append(("flash_file", part, path))
+        if self.flash_exc:
+            raise self.flash_exc
+        if progress:
+            progress(50, 100)
+            progress(100, 100)
+
+
+class GsiFlashTests(unittest.TestCase):
+    def test_wipes_then_flashes_system(self):
+        fb = FakeFastbootForGsi()
+        lines = []
+        rc = rootflow.flash_gsi(fb, "gsi.img", on_line=lines.append)
+        self.assertEqual(rc, 0)
+        self.assertIn(("erase", "userdata"), fb.calls)
+        self.assertIn(("erase", "cache"), fb.calls)
+        self.assertIn(("flash_file", "system", "gsi.img"), fb.calls)
+        self.assertTrue(any("установлена" in l for l in lines))
+        self.assertTrue(any("100%" in l for l in lines))
+
+    def test_erase_failure_is_not_fatal(self):
+        from mtkkit.fastboot import FastbootError
+        fb = FakeFastbootForGsi(erase_exc=FastbootError("no such partition"))
+        rc = rootflow.flash_gsi(fb, "gsi.img")
+        self.assertEqual(rc, 0)
+
+    def test_flash_failure_suggests_twrp(self):
+        from mtkkit.fastboot import FastbootError
+        fb = FakeFastbootForGsi(flash_exc=FastbootError("image too big"))
+        lines = []
+        rc = rootflow.flash_gsi(fb, "gsi.img", on_line=lines.append)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("TWRP" in l for l in lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

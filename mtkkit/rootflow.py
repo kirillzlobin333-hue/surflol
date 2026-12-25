@@ -923,3 +923,43 @@ def adb_sideload_zip(adb, zip_path: str, on_line=None, wait_s: float = 240.0) ->
         return 0
     say(f"adb sideload завершился с ошибкой (код {res.returncode}).")
     return 1
+
+
+def flash_gsi(fb, image: str, on_line=None) -> int:
+    """Прошить GSI-образ (универсальную прошивку) прямо в раздел system.
+
+    TWRP не нужен: телефон в fastboot, данные и кэш стираются (смена
+    прошивки требует полного сброса), затем образ уходит в system.
+    """
+    def say(msg: str) -> None:
+        if on_line:
+            on_line(msg)
+
+    suffix = fb.slot_suffix() if fb.is_ab() else ""
+    target = "system" + suffix
+    say(f"Раздел для прошивки: {target}")
+    for part in ("userdata", "cache"):
+        try:
+            say(f"Стираю раздел {part} (обязательно при смене прошивки)...")
+            fb.erase(part)
+        except FastbootError as exc:
+            say(f"  {part}: не удалось стереть ({exc}) — не критично")
+    say("Отправляю образ в телефон. Не отключайте кабель, это надолго...")
+    last = [-1]
+
+    def progress(sent: int, total: int) -> None:
+        pct = int(sent * 100 / total) if total else 0
+        if pct // 10 != last[0]:
+            last[0] = pct // 10
+            say(f"  отправлено {pct}% ...")
+
+    try:
+        fb.flash_file(target, image, progress=progress)
+    except FastbootError as exc:
+        say(f"Не получилось: {exc}")
+        say("Если телефон не принимает такой большой образ через fastboot, GSI "
+            "можно поставить через TWRP: Install → Install Image → выберите "
+            "образ → раздел System → свайп.")
+        return 1
+    say("GSI-прошивка установлена! ✓")
+    return 0

@@ -558,12 +558,20 @@ class App:
         ttk.Button(crow, text="2️⃣ Установить прошивку из zip",
                    style="Big.TButton",
                    command=self.on_flash_custom_zip).pack(side="left", padx=4)
+        ttk.Button(crow, text="📦 Установить GSI (.img)",
+                   style="Big.TButton",
+                   command=self.on_flash_gsi).pack(side="left", padx=4)
         self._hint(tab,
                    "Кастомная прошивка ставится через кастомное рекавери (TWRP), и оно "
                    "должно существовать именно для вашей модели (для Honor 8S выбор, "
                    "увы, небольшой). Программа сделает всё сама: прошьёт рекавери и "
                    "отправит прошивку. В самом TWRP нужно будет один раз нажать "
                    "«Advanced → ADB Sideload».")
+        self._hint(tab,
+                   "Есть GSI (универсальная прошивка — один .img-файл)? Тогда TWRP "
+                   "вообще не нужен: кнопка «📦 Установить GSI» прошьтёт её прямо в "
+                   "system через fastboot. Для Honor 8S (Android 9) нужен образ arm64 "
+                   "БЕЗ пометки AB в названии — например, arm64_bvN или arm64_bgN.")
 
         ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
         ttk.Label(tab, text="Бэкап и откат (страховка):", font=FONT).pack(anchor="w")
@@ -1045,6 +1053,54 @@ class App:
                            "Терпение 🙂")
 
         self.run_bg("установка кастомной прошивки", work)
+
+    def on_flash_gsi(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Выберите GSI-образ прошивки",
+            filetypes=[("Образ", "*.img"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "surflol",
+            f"Установить GSI-прошивку {os.path.basename(path)} в раздел system?\n\n"
+            "ВСЕ ДАННЫЕ ТЕЛЕФОНА БУДУТ СТЁРТЫ. Загрузчик должен быть разблокирован.\n"
+            "Если что-то пойдёт не так — заводскую прошивку можно вернуть через BROM "
+            "(бэкап делается кнопкой ниже на этой вкладке).\n\nПродолжить?",
+        ):
+            return
+
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is not None and adb.is_ready():
+                self.q.put("Перезагружаю телефон в fastboot...")
+                try:
+                    adb.reboot("bootloader")
+                except Exception:
+                    pass
+                import time
+
+                time.sleep(6)
+            else:
+                self.q.put("Если телефон не в fastboot — переведите его туда сами: "
+                           "выключите, зажмите громкость ВНИЗ и подключите кабель.")
+            from .fastboot import FastbootError, open_fastboot
+
+            try:
+                with open_fastboot() as fb:
+                    rc = rootflow.flash_gsi(fb, path, on_line=self.q.put)
+                    if rc == 0:
+                        fb.reboot()
+                        self.q.put("Телефон перезагружается в новую прошивку. "
+                                   "Первый запуск бывает долгим — до 10 минут.")
+            except FastbootError as exc:
+                self.q.put(f"Не получилось: {exc}")
+                self.q.put("Телефон должен быть в режиме fastboot. Также GSI можно "
+                           "поставить через TWRP (кнопка «1️⃣»).")
+
+        self.run_bg("установка GSI-прошивки", work)
 
     # -- root wizard --------------------------------------------------------
 

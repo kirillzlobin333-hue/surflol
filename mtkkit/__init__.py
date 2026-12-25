@@ -8,4 +8,4 @@ Provides:
 Use only on devices you own or are explicitly authorized to service.
 """
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
