@@ -11,6 +11,7 @@ import logging
 import os
 import queue
 import threading
+import time
 import traceback
 import tkinter as tk
 import webbrowser
@@ -452,6 +453,12 @@ class App:
         row.pack(anchor="w", pady=12)
         ttk.Button(row, text="Что за телефон? (инфо)", command=self.on_info).pack(side="left", padx=4)
         ttk.Button(row, text="Перевести в fastboot", command=self.on_fastboot_mode).pack(side="left", padx=4)
+        row4 = ttk.Frame(tab)
+        row4.pack(anchor="w", pady=4)
+        ttk.Button(row4, text="📋 Паспорт телефона",
+                   style="Big.TButton", command=self.on_passport).pack(side="left", padx=4)
+        ttk.Button(row4, text="Подойдёт ли мой телефон?",
+                   command=self.on_compat_check).pack(side="left", padx=4)
         row2 = ttk.Frame(tab)
         row2.pack(anchor="w", pady=4)
         ttk.Button(row2, text="Перезагрузить телефон", command=lambda: self.on_reboot("")).pack(side="left", padx=4)
@@ -861,6 +868,92 @@ class App:
 
         self.run_bg("переход в fastboot", work)
 
+    def on_passport(self) -> None:
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                self.q.put("Телефон не найден через отладку USB (adb). Включите "
+                           "отладку по USB и подключите телефон (вкладка «1»).")
+                return
+            from . import phoneinfo
+
+            rows = phoneinfo.device_passport(adb, progress=self.q.put)
+            self.q.put(("__PASSPORT__", rows))
+
+        self.run_bg("паспорт телефона", work)
+
+    def _show_passport(self, rows) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("Паспорт телефона — surflol")
+        win.configure(background=BG)
+        win.resizable(False, False)
+        ttk.Label(win, text="📋 Паспорт телефона", font=FONT_TITLE,
+                  background=BG, foreground=DARK).pack(anchor="w", padx=18,
+                                                       pady=(14, 8))
+        table = ttk.Frame(win, padding=(18, 4))
+        table.pack(fill="both")
+        for name, value in rows:
+            r = ttk.Frame(table)
+            r.pack(fill="x", pady=2)
+            ttk.Label(r, text=name + ":", width=20, anchor="w",
+                      background=BG, foreground=GREY,
+                      font=FONT).pack(side="left")
+            ttk.Label(r, text=value, anchor="w", background=BG,
+                      font=("Segoe UI", 10, "bold")).pack(side="left")
+        btns = ttk.Frame(win, padding=(18, 12))
+        btns.pack(fill="x")
+
+        def copy():
+            text = "Паспорт телефона (surflol):\n" + "\n".join(
+                f"{n}: {v}" for n, v in rows)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.show_toast("Паспорт скопирован ✓", "ok")
+
+        ttk.Button(btns, text="⧉ Скопировать", command=copy).pack(side="left")
+        ttk.Button(btns, text="Закрыть", command=win.destroy).pack(side="right")
+        win.transient(self.root)
+
+    def on_compat_check(self) -> None:
+        def work():
+            from .adb import try_adb
+            from . import phoneinfo
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                self.q.put("Телефон не найден через отладку USB (adb). Подключите "
+                           "включённый телефон с включённой отладкой (вкладка «1»).")
+                return
+            ok, text = phoneinfo.compatibility(adb)
+            for line in text.splitlines():
+                self.q.put(line)
+            self.q.put(("__TOAST__", "Телефон подходит! ✓" if ok
+                        else "Телефон может не подойти — смотрите журнал",
+                        "ok" if ok else "err"))
+
+        self.run_bg("проверка совместимости", work)
+
+    def _battery_guard(self) -> None:
+        """Предупредить, если заряд телефона слишком низкий для опасных операций."""
+        try:
+            from .adb import try_adb
+            from . import phoneinfo
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                return
+            lvl = phoneinfo.battery_level(adb)
+            if lvl is not None and lvl < 50:
+                self.q.put(f"⚠ ВНИМАНИЕ: заряд телефона всего {lvl}%. Разблокировка "
+                           f"и прошивка при низком заряде опасны — поставьте телефон "
+                           f"на зарядку (желательно хотя бы 50%).")
+                self.q.put(("__TOAST__", f"⚠ Заряд всего {lvl}% — поставьте на зарядку!",
+                            "err"))
+        except Exception:
+            pass
+
     def on_enter_brom(self) -> None:
         def work():
             from .adb import try_adb
@@ -914,6 +1007,7 @@ class App:
         def work():
             from .fastboot import open_fastboot
 
+            self._battery_guard()
             with open_fastboot() as fb:
                 rootflow.cmd_unlock(fb, assume_yes=True, on_line=self.q.put)
 
@@ -990,8 +1084,6 @@ class App:
                     adb.reboot("bootloader")
                 except Exception as exc:
                     self.q.put(f"(не страшно) {exc}")
-                import time
-
                 time.sleep(6)
             from .fastboot import FastbootError, open_fastboot
 
@@ -1080,8 +1172,6 @@ class App:
                     adb.reboot("bootloader")
                 except Exception:
                     pass
-                import time
-
                 time.sleep(6)
             else:
                 self.q.put("Если телефон не в fastboot — переведите его туда сами: "
