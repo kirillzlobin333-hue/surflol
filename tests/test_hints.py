@@ -41,6 +41,16 @@ class HintsTests(unittest.TestCase):
         self.assertIn("BROM", ru)
         self.assertNotIn("Waiting", ru)
 
+    def test_exploit_messages_are_translated(self):
+        ru = hints.translate("Exploiting da")
+        self.assertIn("уязвимость", ru)
+        ru = hints.translate("Exploitation succeeded!")
+        self.assertIn("обойдена", ru)
+        ru = hints.translate("Exploit failed, retrying...")
+        self.assertIn("другой", ru)
+        ru = hints.translate("Uploading payload to device...")
+        self.assertIn("Загружаю", ru)
+
     def test_unknown_lines_pass_through(self):
         self.assertIsNone(hints.translate("some completely unknown line 123"))
         self.assertIsNone(hints.translate(""))

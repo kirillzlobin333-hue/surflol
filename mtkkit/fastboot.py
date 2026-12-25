@@ -8,6 +8,7 @@ download data phase. No fastboot binary required.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -149,6 +150,47 @@ class Fastboot:
         self.download(data, progress=progress)
         log.info("flashing %s (%d bytes)", partition, len(data))
         self.command(f"flash:{partition}", timeout_ms=300000)
+
+    def download_file(self, path: str,
+                      progress: Optional[Callable[[int, int], None]] = None,
+                      timeout_ms: int = 600000) -> int:
+        """Stream a file to the device without loading it into memory.
+
+        GSI system images are 1-2 GB - they must be sent chunk by chunk.
+        """
+        size = os.path.getsize(path)
+        if size > self.max_download_size():
+            raise FastbootError(
+                f"образ весит {size} байт, но телефон принимает максимум "
+                f"{self.max_download_size()} байт за раз"
+            )
+        resp = self.command(f"download:{size:08x}", timeout_ms=10000)
+        if resp.status != "DATA":
+            raise FastbootError(f"device refused download: {resp.status} {resp.payload}")
+        sent = 0
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        with open(path, "rb") as fh:
+            while True:
+                if time.monotonic() > deadline:
+                    raise FastbootError("передача образа прервана по времени")
+                chunk = fh.read(self.CHUNK)
+                if not chunk:
+                    break
+                self._write(chunk)
+                sent += len(chunk)
+                if progress:
+                    progress(sent, size)
+        final = self._read_msg(timeout_ms=timeout_ms)
+        if final.status != "OKAY":
+            raise FastbootError(f"download rejected: {final.status} {final.payload}")
+        return sent
+
+    def flash_file(self, partition: str, path: str,
+                   progress: Optional[Callable[[int, int], None]] = None) -> None:
+        """Flash a partition from a file on disk (big images, streamed)."""
+        size = self.download_file(path, progress=progress)
+        log.info("flashing %s (%d bytes from %s)", partition, size, path)
+        self.command(f"flash:{partition}", timeout_ms=600000)
 
     def boot(self, data: bytes, progress: Optional[Callable[[int, int], None]] = None) -> None:
         self.download(data, progress=progress)

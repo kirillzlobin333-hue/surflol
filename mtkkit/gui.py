@@ -27,15 +27,29 @@ MAGISK_URL = "https://github.com/topjohnwu/Magisk/releases/latest"
 
 FONT = ("Segoe UI", 10)
 FONT_HINT = ("Segoe UI", 9)
-FONT_TITLE = ("Segoe UI", 14, "bold")
+FONT_TITLE = ("Segoe UI", 15, "bold")
 FONT_BIGBTN = ("Segoe UI", 11, "bold")
 
-BG = "#eef2f7"
-DARK = "#12263f"
-ACCENT = "#1565c0"
-GREEN = "#2e7d32"
-RED = "#c62828"
-GREY = "#5a6a7d"
+# modern light palette
+BG = "#ffffff"          # clean white background
+SOFT = "#e8eef7"        # soft blue-grey for buttons/troughs
+DARK = "#14213d"        # deep navy for the header
+ACCENT = "#3b82f6"      # modern blue
+GREEN = "#22a06b"       # modern green
+RED = "#e5484d"         # modern red
+GREY = "#64748b"        # slate grey for hints
+
+
+def _lerp_color(c1: str, c2: str, t: float) -> str:
+    """Linear interpolation between two #rrggbb colors (для анимаций)."""
+    c1 = c1.lstrip("#")
+    c2 = c2.lstrip("#")
+    r1, g1, b1 = int(c1[0:2], 16), int(c1[2:4], 16), int(c1[4:6], 16)
+    r2, g2, b2 = int(c2[0:2], 16), int(c2[2:4], 16), int(c2[4:6], 16)
+    r = round(r1 + (r2 - r1) * t)
+    g = round(g1 + (g2 - g1) * t)
+    b = round(b1 + (b2 - b1) * t)
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def _apply_style(root: "tk.Tk") -> ttk.Style:
@@ -55,23 +69,36 @@ def _apply_style(root: "tk.Tk") -> ttk.Style:
                     font=("Segoe UI", 12, "bold"))
     style.configure("HeaderSmall.TLabel", background=DARK, foreground="#c7d6e8",
                     font=FONT_HINT)
-    style.configure("TNotebook", background=BG, borderwidth=0)
-    style.configure("TNotebook.Tab", padding=(16, 7), font=("Segoe UI", 10))
+    style.configure("TNotebook", background=BG, borderwidth=0,
+                    tabmargins=(10, 8, 10, 0))
+    style.configure("TNotebook.Tab", padding=(16, 8), font=("Segoe UI", 10),
+                    background=SOFT, foreground=GREY, borderwidth=0)
     style.map("TNotebook.Tab",
-              background=[("selected", "#d3e2f5")],
+              background=[("selected", "#d6e4fa"), ("active", "#dee9fb")],
               foreground=[("selected", DARK)])
-    style.configure("TButton", padding=(10, 6), font=FONT)
-    style.configure("Big.TButton", font=FONT_BIGBTN, padding=(14, 10))
+    style.configure("TButton", padding=(12, 7), font=FONT, background=SOFT,
+                    borderwidth=0, relief="flat", focusthickness=0, focuscolor=SOFT)
+    style.map("TButton", background=[("active", "#d3e0f0"), ("pressed", "#c8d8ec")])
+    style.configure("Big.TButton", font=FONT_BIGBTN, padding=(16, 11),
+                    background=SOFT, borderwidth=0, relief="flat")
+    style.map("Big.TButton", background=[("active", "#d3e0f0"), ("pressed", "#c8d8ec")])
     style.configure("Green.TButton", font=("Segoe UI", 12, "bold"),
-                    padding=(16, 11), background=GREEN, foreground="white")
-    style.map("Green.TButton", background=[("active", "#1b5e20")])
+                    padding=(18, 12), background=GREEN, foreground="white",
+                    borderwidth=0, relief="flat")
+    style.map("Green.TButton",
+              background=[("active", "#1a8255"), ("pressed", "#166a46")])
     style.configure("Red.TButton", font=("Segoe UI", 10, "bold"),
-                    padding=(12, 7), background=RED, foreground="white")
-    style.map("Red.TButton", background=[("active", "#8e0000")])
+                    padding=(12, 8), background=RED, foreground="white",
+                    borderwidth=0, relief="flat")
+    style.map("Red.TButton",
+              background=[("active", "#c62a2f"), ("pressed", "#a51f24")])
     style.configure("Treeview", background="white", fieldbackground="white",
-                    rowheight=28, font=FONT)
-    style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
-    style.configure("TProgressbar", troughcolor="#d6dee8", background=ACCENT)
+                    rowheight=30, font=FONT, borderwidth=0)
+    style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"),
+                    background=SOFT, relief="flat")
+    style.configure("TProgressbar", troughcolor=SOFT, background=ACCENT,
+                    thickness=8)
+    style.configure("TSeparator", background="#e2e8f0")
     root.configure(background=BG)
     return style
 
@@ -83,16 +110,164 @@ class App:
         self.busy = False
         root.title(f"surflol {__version__} — разблокировка и рут для MediaTek")
         root.minsize(880, 660)
-        root.protocol("WM_DELETE_WINDOW", root.destroy)
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
         _apply_style(root)
         self._set_icon(root)
         self._logfile = self._open_logfile()
+        self._toast = None
+        self._restore_geometry()
 
         self._build()
+        self._bind_hotkeys()
         self._poll_status()
         self._poll_log()
-        self.log_line("Добро пожаловать! Начните со вкладки «1. Подключение».")
+        self.log_line("Добро пожаловать! Начните со вкладки «1. Подключение». "
+                      "F5 — найти телефон, Ctrl+1…Ctrl+5 — переключение вкладок.")
         self._check_update_quietly()
+        self._fade_in()
+
+    # -- modern behaviours: animations, toasts, geometry, hotkeys ----------
+
+    def _bind_hotkeys(self) -> None:
+        for i in range(5):
+            self.root.bind(f"<Control-Key-{i + 1}>",
+                           lambda e, idx=i: self.nb.select(idx))
+        self.root.bind("<F5>", lambda e: self.on_info())
+
+    def _restore_geometry(self) -> None:
+        try:
+            from . import config
+
+            geo = config.get_option("geometry")
+            if isinstance(geo, str) and "x" in geo:
+                self.root.geometry(geo)
+        except Exception:
+            pass
+
+    def _save_geometry(self) -> None:
+        try:
+            from . import config
+
+            config.set_option("geometry", self.root.geometry())
+        except Exception:
+            pass
+
+    def _fade_in(self) -> None:
+        """Плавное появление окна."""
+        try:
+            self.root.attributes("-alpha", 0.0)
+        except Exception:
+            return
+
+        def step(a: float = 0.0):
+            a = min(1.0, a + 0.09)
+            try:
+                self.root.attributes("-alpha", a)
+            except Exception:
+                return
+            if a < 1.0:
+                self.root.after(14, step, a)
+
+        self.root.after(40, step)
+
+    def _on_close(self) -> None:
+        """Плавное исчезновение окна + запоминание размера."""
+        self._save_geometry()
+        try:
+            current = float(self.root.attributes("-alpha"))
+        except Exception:
+            self.root.destroy()
+            return
+
+        def fade(a: float):
+            a = max(0.0, a - 0.14)
+            try:
+                self.root.attributes("-alpha", a)
+            except Exception:
+                self.root.destroy()
+                return
+            if a > 0.0:
+                self.root.after(14, fade, a)
+            else:
+                self.root.destroy()
+
+        fade(current)
+
+    def show_toast(self, text: str, kind: str = "info") -> None:
+        """Modern snackbar-уведомление: выезжает снизу справа и тает."""
+        try:
+            if self._toast is not None:
+                try:
+                    self._toast.destroy()
+                except Exception:
+                    pass
+            t = tk.Toplevel(self.root)
+            t.overrideredirect(True)
+            try:
+                t.attributes("-topmost", True)
+            except Exception:
+                pass
+            palettes = {
+                "info": ("#1e293b", "#ffffff", ACCENT),
+                "ok": ("#11301f", "#d9ffec", GREEN),
+                "err": ("#3a1215", "#ffd9db", RED),
+            }
+            bg, fg, bar = palettes.get(kind, palettes["info"])
+            frame = tk.Frame(t, background=bg, padx=14, pady=10)
+            frame.pack(fill="both", expand=True)
+            tk.Frame(frame, background=bar, width=4).pack(side="left", fill="y",
+                                                          padx=(0, 10))
+            tk.Label(frame, text=text, background=bg, foreground=fg, font=FONT,
+                     wraplength=340, justify="left").pack(side="left")
+            t.update_idletasks()
+            rx = self.root.winfo_rootx()
+            ry = self.root.winfo_rooty()
+            rw = self.root.winfo_width()
+            rh = self.root.winfo_height()
+            tw = t.winfo_width()
+            th = t.winfo_height()
+            x = rx + rw - tw - 24
+            y_final = ry + rh - th - 56
+            y_start = y_final + 18
+            t.geometry(f"+{x}+{y_start}")
+            self._toast = t
+            try:
+                t.attributes("-alpha", 0.0)
+            except Exception:
+                pass
+
+            def fade(a: float = 1.0):
+                if not t.winfo_exists():
+                    return
+                a = max(0.0, a - 0.12)
+                try:
+                    t.attributes("-alpha", a)
+                except Exception:
+                    t.destroy()
+                    return
+                if a > 0.0:
+                    t.after(25, fade, a)
+                else:
+                    t.destroy()
+
+            def appear(a: float = 0.0, y: int = y_start):
+                if not t.winfo_exists():
+                    return
+                a = min(1.0, a + 0.16)
+                y = max(y_final, y - 2)
+                try:
+                    t.attributes("-alpha", a)
+                except Exception:
+                    pass
+                t.geometry(f"+{x}+{y}")
+                if a < 1.0 or y > y_final:
+                    t.after(15, appear, a, y)
+                else:
+                    t.after(2400, fade)
+
+            appear()
+        except Exception:
+            pass
 
     def _check_update_quietly(self) -> None:
         """Once at startup: quietly ask GitHub if a newer version exists."""
@@ -158,8 +333,33 @@ class App:
         self.update_btn.pack(side="right", padx=(0, 8))
         ttk.Button(header, text="О программе", command=self.on_about).pack(side="right")
 
+        # тонкая градиентная линия под шапкой - современный акцент
+        grad = tk.Canvas(self.root, height=3, highlightthickness=0, bd=0)
+        grad.pack(fill="x")
+
+        def _paint_gradient(event=None, c=grad):
+            c.delete("all")
+            w = c.winfo_width() or 1
+            steps = 120
+            for i in range(steps):
+                col = _lerp_color(ACCENT, "#22d3ee", i / steps)
+                x0 = int(w * i / steps)
+                x1 = int(w * (i + 1) / steps) + 1
+                c.create_rectangle(x0, 0, x1, 3, fill=col, outline="")
+
+        grad.bind("<Configure>", _paint_gradient)
+
         statusbar = ttk.Frame(self.root, padding=(16, 8))
         statusbar.pack(fill="x")
+        # пульсирующая точка состояния подключения
+        self._dot_canvas = tk.Canvas(statusbar, width=16, height=16,
+                                     highlightthickness=0, background=BG)
+        self._dot = self._dot_canvas.create_oval(2, 2, 14, 14,
+                                                 fill="#b6c2d2", outline="")
+        self._dot_canvas.pack(side="left", padx=(0, 8))
+        self._dot_on = False
+        self._dot_phase = 0.0
+        self._pulse_dot()
         self.status_var = tk.StringVar(value="Проверяю подключение...")
         self.status_label = ttk.Label(statusbar, textvariable=self.status_var,
                                       style="Status.TLabel", wraplength=700)
@@ -211,6 +411,17 @@ class App:
         self.log_widget.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
+        # нижняя строка состояния - как в современных программах
+        foot = ttk.Frame(self.root, padding=(16, 2))
+        foot.pack(fill="x")
+        self.foot_var = tk.StringVar(value="Готов к работе")
+        ttk.Label(foot, textvariable=self.foot_var,
+                  style="Hint.TLabel").pack(side="left")
+        ttk.Label(foot,
+                  text=f"surflol v{__version__}  •  F5 — найти телефон  •  "
+                       f"Ctrl+1…5 — вкладки",
+                  style="Hint.TLabel").pack(side="right")
+
     def _tab(self, title: str) -> ttk.Frame:
         frame = ttk.Frame(self.nb, padding=18)
         self.nb.add(frame, text=title)
@@ -223,7 +434,7 @@ class App:
     # -- tab 1: connection ----------------------------------------------------
 
     def _build_tab_connect(self) -> None:
-        tab = self._tab("  1. Подключение  ")
+        tab = self._tab(" 🔌 1. Подключение ")
         ttk.Label(tab, text="Шаг 1. Подключите телефон к компьютеру",
                   style="Title.TLabel").pack(anchor="w")
         ttk.Label(tab, textvariable=self.status_var, style="Status.TLabel",
@@ -246,13 +457,29 @@ class App:
         ttk.Button(row2, text="Перезагрузить телефон", command=lambda: self.on_reboot("")).pack(side="left", padx=4)
         ttk.Button(row2, text="Перезагрузка в bootloader",
                    command=lambda: self.on_reboot("bootloader")).pack(side="left", padx=4)
+        row3 = ttk.Frame(tab)
+        row3.pack(anchor="w", pady=4)
+        ttk.Button(row3, text="✨ Войти в BROM без кнопок",
+                   style="Big.TButton", command=self.on_enter_brom).pack(side="left", padx=4)
+        self._hint(tab,
+                   "✨ Лайфхак: если телефон включён и отладка по USB работает, многие "
+                   "телефоны MediaTek умеют переходить в BROM по обычной команде — "
+                   "нажмите кнопку выше, зажимать ничего не нужно. Если модель так "
+                   "не умеет, программа честно скажет об этом в журнале — тогда "
+                   "используйте кнопки, как написано выше.")
 
     # -- tab 2: unlock --------------------------------------------------------
 
     def _build_tab_unlock(self) -> None:
-        tab = self._tab("  2. Разблокировка  ")
+        tab = self._tab(" 🔓 2. Разблокировка ")
         ttk.Label(tab, text="Разблокировка загрузчика (bootloader)",
                   style="Title.TLabel").pack(anchor="w")
+        self._hint(tab,
+                   "Программа всё делает сама: определяет процессор телефона и сама "
+                   "подбирает известную уязвимость именно под него, чтобы обойти "
+                   "защиту производителя (поэтому официальный код разблокировки и не "
+                   "нужен). Строки в журнале про «уязвимость» и «обход защиты» — это "
+                   "нормальная часть работы, пугаться не нужно.")
         self._hint(tab,
                    "Загрузчик (он же bootloader) — программа, которая запускает телефон. "
                    "Заводская блокировка не даёт ставить рут и свои прошивки. Разблокировка "
@@ -272,7 +499,7 @@ class App:
     # -- tab 3: root ----------------------------------------------------------
 
     def _build_tab_root(self) -> None:
-        tab = self._tab("  3. Рут  ")
+        tab = self._tab(" 👑 3. Рут ")
         ttk.Label(tab, text="Рут — полный доступ к телефону", style="Title.TLabel").pack(anchor="w")
         self._hint(tab,
                    "Нажмите большую кнопку и просто следуйте подсказкам в журнале. "
@@ -304,7 +531,7 @@ class App:
     # -- tab 4: flash & install ----------------------------------------------
 
     def _build_tab_flash(self) -> None:
-        tab = self._tab("  4. Прошивка и установка  ")
+        tab = self._tab(" ⚡ 4. Прошивка и установка ")
         ttk.Label(tab, text="Прошивка и служебные кнопки", style="Title.TLabel").pack(anchor="w")
         ttk.Button(tab, text="Прошить образ в раздел...", command=self.on_flash).pack(anchor="w", pady=6)
         ttk.Button(tab, text="Перезагрузка в recovery",
@@ -321,6 +548,31 @@ class App:
         row2.pack(anchor="w", pady=2)
         ttk.Button(row2, text="Установить Magisk на телефон",
                    command=self.on_install_magisk).pack(side="left", padx=4)
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
+        ttk.Label(tab, text="Кастомная прошивка (после разблокировки загрузчика):",
+                  font=FONT).pack(anchor="w")
+        crow = ttk.Frame(tab)
+        crow.pack(anchor="w", pady=8)
+        ttk.Button(crow, text="1️⃣ Прошить TWRP (рекавери)",
+                   command=self.on_flash_twrp).pack(side="left", padx=4)
+        ttk.Button(crow, text="2️⃣ Установить прошивку из zip",
+                   style="Big.TButton",
+                   command=self.on_flash_custom_zip).pack(side="left", padx=4)
+        ttk.Button(crow, text="📦 Установить GSI (.img)",
+                   style="Big.TButton",
+                   command=self.on_flash_gsi).pack(side="left", padx=4)
+        self._hint(tab,
+                   "Кастомная прошивка ставится через кастомное рекавери (TWRP), и оно "
+                   "должно существовать именно для вашей модели (для Honor 8S выбор, "
+                   "увы, небольшой). Программа сделает всё сама: прошьёт рекавери и "
+                   "отправит прошивку. В самом TWRP нужно будет один раз нажать "
+                   "«Advanced → ADB Sideload».")
+        self._hint(tab,
+                   "Есть GSI (универсальная прошивка — один .img-файл)? Тогда TWRP "
+                   "вообще не нужен: кнопка «📦 Установить GSI» прошьтёт её прямо в "
+                   "system через fastboot. Для Honor 8S (Android 9) нужен образ arm64 "
+                   "БЕЗ пометки AB в названии — например, arm64_bvN или arm64_bgN.")
+
         ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
         ttk.Label(tab, text="Бэкап и откат (страховка):", font=FONT).pack(anchor="w")
         row3 = ttk.Frame(tab)
@@ -343,7 +595,7 @@ class App:
     # -- tab 5: phone security audit -------------------------------------------
 
     def _build_tab_audit(self) -> None:
-        tab = self._tab("  5. Проверка телефона  ")
+        tab = self._tab(" 🔍 5. Проверка телефона ")
         ttk.Label(tab, text="Поиск дыр в системе телефона (Android)",
                   style="Title.TLabel").pack(anchor="w")
         self._hint(tab,
@@ -390,11 +642,15 @@ class App:
                 if isinstance(msg, str) and msg.startswith("__STATUS__"):
                     self._apply_status(msg[len("__STATUS__"):])
                     continue
+                if isinstance(msg, tuple) and msg and msg[0] == "__TOAST__":
+                    self.show_toast(msg[1], msg[2])
+                    continue
                 if isinstance(msg, tuple) and msg and msg[0] == "__AUDIT__":
                     self._show_audit_results(msg[1])
                     continue
                 if isinstance(msg, str) and msg == "__UPDATEAVAIL__":
                     self.update_btn.configure(text="⟳ Обновить (новая версия!)")
+                    self.show_toast("Доступна новая версия программы!", "info")
                     continue
                 if isinstance(msg, str) and msg.startswith("__BUSY__"):
                     if msg.endswith("1"):
@@ -458,9 +714,26 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         self.root.after(3000, self._poll_status)
 
+    def _pulse_dot(self) -> None:
+        """Плавная пульсация точки: зелёная - телефон на связи."""
+        import math
+
+        self._dot_phase += 0.28
+        if self._dot_on:
+            k = (math.sin(self._dot_phase) + 1) / 2
+            color = _lerp_color(GREEN, "#8ce8c0", k)
+        else:
+            color = "#b6c2d2"
+        try:
+            self._dot_canvas.itemconfigure(self._dot, fill=color)
+        except Exception:
+            return
+        self.root.after(70, self._pulse_dot)
+
     def _apply_status(self, text: str) -> None:
         self.status_var.set(text)
         connected = "ничего не подключено" not in text
+        self._dot_on = connected
         try:
             self.status_label.configure(foreground=(GREEN if connected else GREY))
         except Exception:
@@ -588,6 +861,28 @@ class App:
 
         self.run_bg("переход в fastboot", work)
 
+    def on_enter_brom(self) -> None:
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                self.q.put("Телефон не найден через отладку USB (adb).")
+                self.q.put("Для этой кнопки телефон должен быть ВКЛЮЧЁН, с включённой "
+                           "отладкой по USB и подключён кабелем. Если отладка не "
+                           "включена — включите её (подсказка выше) или используйте "
+                           "вход в BROM кнопками.")
+                return
+            ok = rootflow.adb_reboot_to_brom(adb, on_line=self.q.put)
+            if ok:
+                self.q.put("Теперь смотрите на телефон: если он ушёл в режим BROM — "
+                           "программа увидит его сама (вкладки 2 и 3). А если телефон "
+                           "просто перезагрузился как обычно — значит, эта модель так "
+                           "не умеет, и BROM входит только кнопками: выключите телефон, "
+                           "зажмите обе кнопки громкости и подключите кабель.")
+
+        self.run_bg("вход в BROM без кнопок", work)
+
     def on_reboot(self, target: str) -> None:
         if not messagebox.askyesno("surflol", f"Перезагрузить телефон{(' → ' + target) if target else ''}?"):
             return
@@ -666,6 +961,146 @@ class App:
                 rootflow.cmd_flash(fb, part, path, assume_yes=True, on_line=self.q.put)
 
         self.run_bg(f"прошивка {part}", work)
+
+    # -- custom ROM ----------------------------------------------------------
+
+    def on_flash_twrp(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Выберите образ кастомного рекавери (TWRP)",
+            filetypes=[("Образы", "*.img"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "surflol",
+            f"Прошить {os.path.basename(path)} в раздел recovery?\n\n"
+            "Загрузчик должен быть уже разблокирован. Данные не стираются.\n"
+            "После прошивки телефон сам загрузится в новое рекавери.\n\n"
+            "Продолжить?",
+        ):
+            return
+
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is not None and adb.is_ready():
+                self.q.put("Перезагружаю телефон в режим fastboot...")
+                try:
+                    adb.reboot("bootloader")
+                except Exception as exc:
+                    self.q.put(f"(не страшно) {exc}")
+                import time
+
+                time.sleep(6)
+            from .fastboot import FastbootError, open_fastboot
+
+            try:
+                with open_fastboot() as fb:
+                    rootflow.cmd_flash(fb, "recovery", path, assume_yes=True,
+                                       on_line=self.q.put)
+                    self.q.put("Рекавери прошито! ✓ Загружаю телефон в него...")
+                    fb.reboot("recovery")
+                    self.q.put("Готово — на экране телефона должно появиться TWRP.")
+            except FastbootError as exc:
+                self.q.put(f"Не получилось через fastboot: {exc}")
+                self.q.put("Телефон должен быть в режиме fastboot (экран с надписью "
+                           "FASTBOOT). Либо прошейте этот же образ через BROM кнопкой "
+                           "«Прошить образ в раздел...» (раздел: recovery).")
+
+        self.run_bg("прошивка кастомного рекавери", work)
+
+    def on_flash_custom_zip(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Выберите zip-файл кастомной прошивки",
+            filetypes=[("Прошивка (zip)", "*.zip"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "surflol",
+            f"Установить прошивку {os.path.basename(path)}?\n\n"
+            "Нужно, чтобы загрузчик был разблокирован и стояло кастомное "
+            "рекавери (TWRP).\n\n"
+            "Программа сама перезагрузит телефон в рекавери и отправит файл.\n"
+            "От вас потребуется ОДИН раз нажать в TWRP:\n"
+            "Advanced → ADB Sideload → провести свайп.\n\n"
+            "ВСЕ ДАННЫЕ ТЕЛЕФОНА БУДУТ СТЁРТЫ. Продолжить?",
+        ):
+            return
+
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is None:
+                self.q.put("adb не найден — установите движок (кнопка на этой же вкладке).")
+                return
+            if adb.is_ready():
+                self.q.put("Перезагружаю телефон в рекавери...")
+                try:
+                    adb.reboot("recovery")
+                except Exception:
+                    pass
+            else:
+                self.q.put("Телефон не виден через adb — возможно, он уже в рекавери. "
+                           "Если нет — загрузитесь в TWRP вручную.")
+            self.q.put("В TWRP нажмите: Advanced → ADB Sideload → проведите свайп.")
+            rc = rootflow.adb_sideload_zip(adb, path, on_line=self.q.put)
+            if rc == 0:
+                self.q.put("Теперь в TWRP нажмите Reboot → System. Телефон загрузится "
+                           "в новую прошивку — первый запуск бывает долгим, до 10 минут. "
+                           "Терпение 🙂")
+
+        self.run_bg("установка кастомной прошивки", work)
+
+    def on_flash_gsi(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Выберите GSI-образ прошивки",
+            filetypes=[("Образ", "*.img"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "surflol",
+            f"Установить GSI-прошивку {os.path.basename(path)} в раздел system?\n\n"
+            "ВСЕ ДАННЫЕ ТЕЛЕФОНА БУДУТ СТЁРТЫ. Загрузчик должен быть разблокирован.\n"
+            "Если что-то пойдёт не так — заводскую прошивку можно вернуть через BROM "
+            "(бэкап делается кнопкой ниже на этой вкладке).\n\nПродолжить?",
+        ):
+            return
+
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is not None and adb.is_ready():
+                self.q.put("Перезагружаю телефон в fastboot...")
+                try:
+                    adb.reboot("bootloader")
+                except Exception:
+                    pass
+                import time
+
+                time.sleep(6)
+            else:
+                self.q.put("Если телефон не в fastboot — переведите его туда сами: "
+                           "выключите, зажмите громкость ВНИЗ и подключите кабель.")
+            from .fastboot import FastbootError, open_fastboot
+
+            try:
+                with open_fastboot() as fb:
+                    rc = rootflow.flash_gsi(fb, path, on_line=self.q.put)
+                    if rc == 0:
+                        fb.reboot()
+                        self.q.put("Телефон перезагружается в новую прошивку. "
+                                   "Первый запуск бывает долгим — до 10 минут.")
+            except FastbootError as exc:
+                self.q.put(f"Не получилось: {exc}")
+                self.q.put("Телефон должен быть в режиме fastboot. Также GSI можно "
+                           "поставить через TWRP (кнопка «1️⃣»).")
+
+        self.run_bg("установка GSI-прошивки", work)
 
     # -- root wizard --------------------------------------------------------
 
@@ -810,6 +1245,7 @@ class App:
                     "чтобы новая версия заработала?",
                 ):
                     try:
+                        self._save_geometry()
                         updater.restart_program()
                     except Exception as exc:
                         self.q.put(f"Не удалось перезапустить: {exc}")
@@ -891,11 +1327,7 @@ class App:
             from .shortcut import create_desktop_shortcut
 
             path = create_desktop_shortcut(program_dir)
-            messagebox.showinfo(
-                "surflol",
-                "Готово! Ярлык surflol создан на рабочем столе.\n\n"
-                "Теперь запускайте программу прямо оттуда — с котёнком.",
-            )
+            self.show_toast("Ярлык surflol с котёнком — на рабочем столе! 🐱", "ok")
             self.log_line(f"Ярлык создан: {path}")
         except Exception as exc:
             messagebox.showerror("surflol", f"Не удалось создать ярлык: {exc}")
@@ -929,6 +1361,7 @@ class App:
                     fh.write("\n")
                 fh.write(phoneaudit.summarize(rows) + "\n")
             self.log_line(f"Отчёт сохранён: {path}")
+            self.show_toast("Отчёт сохранён ✓", "ok")
             self._open_path(path)
         except Exception as exc:
             messagebox.showerror("surflol", f"Не удалось сохранить отчёт: {exc}")
@@ -936,15 +1369,11 @@ class App:
     def on_copy_log(self) -> None:
         text = self.log_widget.get("1.0", END).strip()
         if not text:
-            messagebox.showinfo("surflol", "Журнал пока пуст.")
+            self.show_toast("Журнал пока пуст", "info")
             return
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        messagebox.showinfo(
-            "surflol",
-            "Журнал скопирован в буфер обмена.\n"
-            "Его можно вставить в письмо/сообщение, если нужна помощь."
-        )
+        self.show_toast("Журнал скопирован в буфер обмена ✓", "ok")
 
     # -- magisk --------------------------------------------------------------
 

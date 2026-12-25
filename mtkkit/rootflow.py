@@ -850,3 +850,116 @@ def restore_stock(workdir: Optional[str] = None, assume_yes: bool = False,
         return 1
     _say("Готово: стоковые разделы возвращены, телефон перезагружается.", on_line)
     return 0
+
+
+def adb_reboot_to_brom(adb, on_line=None) -> bool:
+    """Попробовать перезагрузить телефон прямо в режим BROM по команде.
+
+    Многие телефоны MediaTek понимают `adb reboot brom` — тогда зажимать
+    кнопки не нужно вообще. Требуется включённая отладка по USB.
+    Работает, увы, не на всех моделях (зависит от прошивки).
+    """
+    def say(msg: str) -> None:
+        if on_line:
+            on_line(msg)
+
+    say("Пробую перевести телефон в BROM без кнопок: adb reboot brom ...")
+    try:
+        res = adb.run("reboot", "brom", timeout=15)
+        if res.returncode == 0:
+            say("Команда принята! Телефон должен сам уйти в режим BROM.")
+            return True
+    except Exception as exc:
+        say(f"Обычная команда не прошла ({exc}), пробую через adb shell ...")
+    try:
+        adb.shell("reboot", "brom", timeout=15)
+        say("Команда принята! Телефон должен сам уйти в режим BROM.")
+        return True
+    except Exception as exc:
+        say(f"Не получилось: {exc}")
+        return False
+
+
+def adb_sideload_zip(adb, zip_path: str, on_line=None, wait_s: float = 240.0) -> int:
+    """Установить zip-прошивку через кастомное рекавери (adb sideload).
+
+    Телефон должен быть в рекавери (TWRP) в режиме ADB Sideload — программа
+    сама дождётся этого режима и сама отправит файл. Возвращает 0 при успехе.
+    """
+    def say(msg: str) -> None:
+        if on_line:
+            on_line(msg)
+
+    say("Жду, пока телефон войдёт в режим ADB Sideload...")
+    deadline = time.time() + wait_s
+    while True:
+        try:
+            devs = adb.devices()
+        except Exception:
+            devs = {}
+        if "sideload" in devs.values():
+            break
+        if time.time() >= deadline:
+            say("Телефон так и не перешёл в режим ADB Sideload.")
+            say("В рекавери (TWRP) нажмите «Advanced → ADB Sideload», проведите "
+                "свайп и запустите эту кнопку снова.")
+            return 2
+        time.sleep(2)
+
+    say("Телефон на связи в режиме sideload — отправляю прошивку.")
+    say("Не отключайте кабель! Установка занимает несколько минут...")
+    try:
+        res = adb.run("sideload", zip_path, timeout=3600)
+    except Exception as exc:
+        say(f"Ошибка при отправке прошивки: {exc}")
+        return 1
+    out = (getattr(res, "stdout", "") or "") + (getattr(res, "stderr", "") or "")
+    for line in out.splitlines():
+        if line.strip():
+            say("  " + line.strip())
+    # старые adb возвращают код 1 даже при успешной передаче ("Total xfer")
+    if res.returncode == 0 or "xfer" in out.lower():
+        say("Прошивка установлена! ✓")
+        return 0
+    say(f"adb sideload завершился с ошибкой (код {res.returncode}).")
+    return 1
+
+
+def flash_gsi(fb, image: str, on_line=None) -> int:
+    """Прошить GSI-образ (универсальную прошивку) прямо в раздел system.
+
+    TWRP не нужен: телефон в fastboot, данные и кэш стираются (смена
+    прошивки требует полного сброса), затем образ уходит в system.
+    """
+    def say(msg: str) -> None:
+        if on_line:
+            on_line(msg)
+
+    suffix = fb.slot_suffix() if fb.is_ab() else ""
+    target = "system" + suffix
+    say(f"Раздел для прошивки: {target}")
+    for part in ("userdata", "cache"):
+        try:
+            say(f"Стираю раздел {part} (обязательно при смене прошивки)...")
+            fb.erase(part)
+        except FastbootError as exc:
+            say(f"  {part}: не удалось стереть ({exc}) — не критично")
+    say("Отправляю образ в телефон. Не отключайте кабель, это надолго...")
+    last = [-1]
+
+    def progress(sent: int, total: int) -> None:
+        pct = int(sent * 100 / total) if total else 0
+        if pct // 10 != last[0]:
+            last[0] = pct // 10
+            say(f"  отправлено {pct}% ...")
+
+    try:
+        fb.flash_file(target, image, progress=progress)
+    except FastbootError as exc:
+        say(f"Не получилось: {exc}")
+        say("Если телефон не принимает такой большой образ через fastboot, GSI "
+            "можно поставить через TWRP: Install → Install Image → выберите "
+            "образ → раздел System → свайп.")
+        return 1
+    say("GSI-прошивка установлена! ✓")
+    return 0
