@@ -11,6 +11,7 @@ import logging
 import os
 import queue
 import threading
+import time
 import traceback
 import tkinter as tk
 import webbrowser
@@ -124,6 +125,7 @@ class App:
         self.log_line("Добро пожаловать! Начните со вкладки «1. Подключение». "
                       "F5 — найти телефон, Ctrl+1…Ctrl+5 — переключение вкладок.")
         self._check_update_quietly()
+        self._remind_backup()
         self._fade_in()
 
     # -- modern behaviours: animations, toasts, geometry, hotkeys ----------
@@ -269,6 +271,22 @@ class App:
         except Exception:
             pass
 
+    def _remind_backup(self) -> None:
+        """Один раз при запуске: мягко напомнить про бэкап, если его нет."""
+        def work():
+            try:
+                from . import config
+
+                base = config.workdir()
+                if not rootflow.list_backups(base):
+                    self.q.put("💡 Совет: у вас пока нет бэкапа разделов телефона. "
+                               "Сделайте его перед любыми экспериментами — вкладка "
+                               "«4», кнопка «Бэкап разделов телефона». Это страховка.")
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _check_update_quietly(self) -> None:
         """Once at startup: quietly ask GitHub if a newer version exists."""
         def work():
@@ -332,6 +350,8 @@ class App:
                                      command=self.on_update)
         self.update_btn.pack(side="right", padx=(0, 8))
         ttk.Button(header, text="О программе", command=self.on_about).pack(side="right")
+        ttk.Button(header, text="🧭 Что делать?",
+                   command=self.on_guide).pack(side="right", padx=(0, 8))
 
         # тонкая градиентная линия под шапкой - современный акцент
         grad = tk.Canvas(self.root, height=3, highlightthickness=0, bd=0)
@@ -452,6 +472,12 @@ class App:
         row.pack(anchor="w", pady=12)
         ttk.Button(row, text="Что за телефон? (инфо)", command=self.on_info).pack(side="left", padx=4)
         ttk.Button(row, text="Перевести в fastboot", command=self.on_fastboot_mode).pack(side="left", padx=4)
+        row4 = ttk.Frame(tab)
+        row4.pack(anchor="w", pady=4)
+        ttk.Button(row4, text="📋 Паспорт телефона",
+                   style="Big.TButton", command=self.on_passport).pack(side="left", padx=4)
+        ttk.Button(row4, text="Подойдёт ли мой телефон?",
+                   command=self.on_compat_check).pack(side="left", padx=4)
         row2 = ttk.Frame(tab)
         row2.pack(anchor="w", pady=4)
         ttk.Button(row2, text="Перезагрузить телефон", command=lambda: self.on_reboot("")).pack(side="left", padx=4)
@@ -575,6 +601,8 @@ class App:
 
         ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
         ttk.Label(tab, text="Бэкап и откат (страховка):", font=FONT).pack(anchor="w")
+        ttk.Button(tab, text="🗄 Мои бэкапы (список)",
+                   command=self.on_show_backups).pack(anchor="w", pady=(6, 0))
         row3 = ttk.Frame(tab)
         row3.pack(anchor="w", pady=8)
         ttk.Button(row3, text="Бэкап разделов телефона", command=self.on_backup).pack(side="left", padx=4)
@@ -861,6 +889,216 @@ class App:
 
         self.run_bg("переход в fastboot", work)
 
+    def on_guide(self) -> None:
+        """Путеводитель: пошаговый план для новичка с переходом на вкладки."""
+        win = tk.Toplevel(self.root)
+        win.title("Что делать по шагам — surflol")
+        win.configure(background=BG)
+        win.resizable(False, False)
+        ttk.Label(win, text="🧭 План действий для новичка", font=FONT_TITLE,
+                  background=BG, foreground=DARK).pack(anchor="w", padx=20,
+                                                       pady=(16, 10))
+        steps = [
+            ("1", "Подключите телефон",
+             "Включите отладку по USB и подключите кабель — вкладка «1».", 0),
+            ("2", "Убедитесь, что телефон подходит",
+             "Кнопки «📋 Паспорт телефона» и «Подойдёт ли мой телефон?».", 0),
+            ("3", "Сделайте бэкап",
+             "Вкладка «4» — «Бэкап разделов телефона». Это ваша страховка.", 3),
+            ("4", "Разблокируйте загрузчик",
+             "Вкладка «2» — большая зелёная кнопка. Внимание: данные сотрутся!", 1),
+            ("5", "Получите рут",
+             "Вкладка «3» — «РУТИРОВАТЬ ТЕЛЕФОН». Программа всё сделает сама.", 2),
+            ("6", "Проверьте безопасность",
+             "Вкладка «5» — «Проверить телефон на дыры».", 4),
+        ]
+        for num, title, hint, tab_idx in steps:
+            rowf = ttk.Frame(win, padding=(20, 4))
+            rowf.pack(fill="x")
+            ttk.Label(rowf, text=num, font=("Segoe UI", 16, "bold"),
+                      background=BG, foreground=ACCENT, width=2).pack(side="left")
+            mid = ttk.Frame(rowf)
+            mid.pack(side="left", fill="x", expand=True, padx=8)
+            ttk.Label(mid, text=title, font=("Segoe UI", 10, "bold"),
+                      background=BG).pack(anchor="w")
+            ttk.Label(mid, text=hint, style="Hint.TLabel",
+                      wraplength=420).pack(anchor="w")
+            ttk.Button(rowf, text="Перейти →",
+                       command=lambda i=tab_idx: (self.nb.select(i),
+                                                  win.destroy())).pack(side="left")
+        ttk.Button(win, text="Понятно, закрыть", command=win.destroy).pack(pady=12)
+        win.transient(self.root)
+
+    def on_show_backups(self) -> None:
+        from datetime import datetime
+
+        from . import config
+
+        try:
+            base = config.workdir()
+        except RuntimeError as exc:
+            messagebox.showerror("surflol", f"Папка данных не задана: {exc}")
+            return
+        items = rootflow.list_backups(base)
+        win = tk.Toplevel(self.root)
+        win.title("Мои бэкапы — surflol")
+        win.configure(background=BG)
+        win.resizable(False, False)
+        ttk.Label(win, text="🗄 Мои бэкапы", font=FONT_TITLE, background=BG,
+                  foreground=DARK).pack(anchor="w", padx=18, pady=(14, 8))
+        if not items:
+            ttk.Label(win, justify="left", background=BG, font=FONT,
+                      foreground=RED,
+                      text="Бэкапов пока нет.\n\nСделайте бэкап кнопкой «Бэкап разделов "
+                           "телефона» —\nэто ваша страховка на все случаи.").pack(
+                anchor="w", padx=18, pady=6)
+        else:
+            cols = ("file", "size", "date")
+            tree = ttk.Treeview(win, columns=cols, show="headings", height=8)
+            tree.heading("file", text="Файл")
+            tree.heading("size", text="Размер")
+            tree.heading("date", text="Дата")
+            tree.column("file", width=330)
+            tree.column("size", width=90, anchor="e")
+            tree.column("date", width=140)
+            for name, size, mtime in items:
+                tree.insert("", END, values=(
+                    name, f"{size / 1024 / 1024:.1f} МБ",
+                    datetime.fromtimestamp(mtime).strftime("%d.%m.%Y %H:%M")))
+            tree.pack(fill="both", padx=18, pady=4)
+        try:
+            total = rootflow.folder_size(base) / 1024 / 1024
+            info = f"Папка данных: {base} — занимает {total:.1f} МБ"
+        except Exception:
+            info = f"Папка данных: {base}"
+        ttk.Label(win, text=info, style="Hint.TLabel",
+                  wraplength=560).pack(anchor="w", padx=18, pady=(4, 2))
+        btns = ttk.Frame(win, padding=(18, 10))
+        btns.pack(fill="x")
+        ttk.Button(btns, text="📂 Открыть папку",
+                   command=lambda: self._open_path(base)).pack(side="left")
+        ttk.Button(btns, text="Закрыть", command=win.destroy).pack(side="right")
+        win.transient(self.root)
+
+    def on_whatsnew(self) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("Что нового — surflol")
+        win.configure(background=BG)
+        win.geometry("640x440")
+        ttk.Label(win, text="Что нового в surflol", font=FONT_TITLE,
+                  background=BG, foreground=DARK).pack(anchor="w", padx=16,
+                                                       pady=(12, 6))
+        text = tk.Text(win, wrap="word", font=FONT, background="white",
+                       relief="flat", padx=10, pady=8)
+        text.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        try:
+            path = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), "CHANGELOG.md")
+            with open(path, encoding="utf-8") as fh:
+                content = fh.read()
+        except OSError:
+            content = "Файл что-нового не найден."
+        text.insert("1.0", content)
+        text.configure(state="disabled")
+        ttk.Button(win, text="Закрыть", command=win.destroy).pack(pady=(0, 12))
+        win.transient(self.root)
+
+    def on_report_issue(self) -> None:
+        webbrowser.open(
+            "https://github.com/kirillzlobin333-hue/surflol/issues/new")
+
+    def on_copy_link(self) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(
+            "https://github.com/kirillzlobin333-hue/surflol")
+        self.show_toast("Ссылка на surflol скопирована ✓", "ok")
+
+    def on_passport(self) -> None:
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                self.q.put("Телефон не найден через отладку USB (adb). Включите "
+                           "отладку по USB и подключите телефон (вкладка «1»).")
+                return
+            from . import phoneinfo
+
+            rows = phoneinfo.device_passport(adb, progress=self.q.put)
+            self.q.put(("__PASSPORT__", rows))
+
+        self.run_bg("паспорт телефона", work)
+
+    def _show_passport(self, rows) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("Паспорт телефона — surflol")
+        win.configure(background=BG)
+        win.resizable(False, False)
+        ttk.Label(win, text="📋 Паспорт телефона", font=FONT_TITLE,
+                  background=BG, foreground=DARK).pack(anchor="w", padx=18,
+                                                       pady=(14, 8))
+        table = ttk.Frame(win, padding=(18, 4))
+        table.pack(fill="both")
+        for name, value in rows:
+            r = ttk.Frame(table)
+            r.pack(fill="x", pady=2)
+            ttk.Label(r, text=name + ":", width=20, anchor="w",
+                      background=BG, foreground=GREY,
+                      font=FONT).pack(side="left")
+            ttk.Label(r, text=value, anchor="w", background=BG,
+                      font=("Segoe UI", 10, "bold")).pack(side="left")
+        btns = ttk.Frame(win, padding=(18, 12))
+        btns.pack(fill="x")
+
+        def copy():
+            text = "Паспорт телефона (surflol):\n" + "\n".join(
+                f"{n}: {v}" for n, v in rows)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.show_toast("Паспорт скопирован ✓", "ok")
+
+        ttk.Button(btns, text="⧉ Скопировать", command=copy).pack(side="left")
+        ttk.Button(btns, text="Закрыть", command=win.destroy).pack(side="right")
+        win.transient(self.root)
+
+    def on_compat_check(self) -> None:
+        def work():
+            from .adb import try_adb
+            from . import phoneinfo
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                self.q.put("Телефон не найден через отладку USB (adb). Подключите "
+                           "включённый телефон с включённой отладкой (вкладка «1»).")
+                return
+            ok, text = phoneinfo.compatibility(adb)
+            for line in text.splitlines():
+                self.q.put(line)
+            self.q.put(("__TOAST__", "Телефон подходит! ✓" if ok
+                        else "Телефон может не подойти — смотрите журнал",
+                        "ok" if ok else "err"))
+
+        self.run_bg("проверка совместимости", work)
+
+    def _battery_guard(self) -> None:
+        """Предупредить, если заряд телефона слишком низкий для опасных операций."""
+        try:
+            from .adb import try_adb
+            from . import phoneinfo
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                return
+            lvl = phoneinfo.battery_level(adb)
+            if lvl is not None and lvl < 50:
+                self.q.put(f"⚠ ВНИМАНИЕ: заряд телефона всего {lvl}%. Разблокировка "
+                           f"и прошивка при низком заряде опасны — поставьте телефон "
+                           f"на зарядку (желательно хотя бы 50%).")
+                self.q.put(("__TOAST__", f"⚠ Заряд всего {lvl}% — поставьте на зарядку!",
+                            "err"))
+        except Exception:
+            pass
+
     def on_enter_brom(self) -> None:
         def work():
             from .adb import try_adb
@@ -914,6 +1152,7 @@ class App:
         def work():
             from .fastboot import open_fastboot
 
+            self._battery_guard()
             with open_fastboot() as fb:
                 rootflow.cmd_unlock(fb, assume_yes=True, on_line=self.q.put)
 
@@ -990,8 +1229,6 @@ class App:
                     adb.reboot("bootloader")
                 except Exception as exc:
                     self.q.put(f"(не страшно) {exc}")
-                import time
-
                 time.sleep(6)
             from .fastboot import FastbootError, open_fastboot
 
@@ -1080,8 +1317,6 @@ class App:
                     adb.reboot("bootloader")
                 except Exception:
                     pass
-                import time
-
                 time.sleep(6)
             else:
                 self.q.put("Если телефон не в fastboot — переведите его туда сами: "
@@ -1317,6 +1552,14 @@ class App:
                  "Magisk (© topjohnwu, GPL-3.0), adb (© Google, Apache-2.0).\n\n"
                  "Только для своих устройств.",
         ).pack(padx=24)
+        abtns = ttk.Frame(win)
+        abtns.pack(pady=(6, 0))
+        ttk.Button(abtns, text="🆕 Что нового",
+                   command=self.on_whatsnew).pack(side="left", padx=4)
+        ttk.Button(abtns, text="🐞 Сообщить о проблеме",
+                   command=self.on_report_issue).pack(side="left", padx=4)
+        ttk.Button(abtns, text="⧉ Скопировать ссылку",
+                   command=self.on_copy_link).pack(side="left", padx=4)
         ttk.Button(win, text="Закрыть", command=win.destroy).pack(pady=14)
         win.transient(self.root)
         win.grab_set()

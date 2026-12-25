@@ -963,3 +963,35 @@ def flash_gsi(fb, image: str, on_line=None) -> int:
         return 1
     say("GSI-прошивка установлена! ✓")
     return 0
+
+
+BACKUP_PATTERNS = ("boot-stock-*.img", "init_boot-stock-*.img",
+                   "vbmeta-stock-*.img", "system-stock-*.img")
+
+
+def list_backups(workdir: str) -> list:
+    """Все бэкапы разделов в папке данных: (имя, размер, время). Новые сверху."""
+    import glob
+
+    items = []
+    for pattern in BACKUP_PATTERNS:
+        for path in glob.glob(os.path.join(workdir, pattern)):
+            try:
+                st = os.stat(path)
+                items.append((os.path.basename(path), st.st_size, st.st_mtime))
+            except OSError:
+                pass
+    items.sort(key=lambda x: x[2], reverse=True)
+    return items
+
+
+def folder_size(path: str) -> int:
+    """Сколько байт занимает папка (best effort)."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return total

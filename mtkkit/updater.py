@@ -24,7 +24,8 @@ TARBALL_URL = f"https://codeload.github.com/{REPO}/tar.gz/refs/heads/{BRANCH}"
 USER_AGENT = "mtkkit-updater"
 
 #: replaced in place on update
-PROGRAM_FILES = ("README.md", "requirements.txt", "pyproject.toml", "launch.py")
+PROGRAM_FILES = ("README.md", "requirements.txt", "pyproject.toml",
+                 "launch.py", "LICENSE")
 PROGRAM_DIRS = ("mtkkit",)
 #: launchers are replaced via *.new files when they already exist (they may
 #: be in use while running; surflol.exe swaps its own *.new file in on the
