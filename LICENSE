@@ -1,0 +1,74 @@
+surflol (пакет mtkkit) — Проприетарная лицензия (All Rights Reserved)
+
+© 2026 kirillzlobin333-hue. Все права защищены.
+
+1. Настоящая программа является авторской разработкой kirillzlobin333-hue
+   (далее — Автор). Все права на программу, включая исходный код, графический
+   интерфейс, дизайн, тексты, изображения (в том числе логотип) и
+   документацию, принадлежат Автору и охраняются законодательством
+   об авторском праве.
+
+2. Без предварительного письменного разрешения Автора ЗАПРЕЩАЕТСЯ:
+   — копировать и распространять программу или её файлы (полностью или
+     частично);
+   — изменять, перерабатывать, декомпилировать и дизассемблировать программу;
+   — создавать производные программы на основе данной программы;
+   — использовать название «surflol» и логотип программы в других проектах;
+   — выдавать программу за свою или удалять сведения об авторских правах.
+
+3. Без получения разрешения РАЗРЕШАЕТСЯ:
+   — использовать программу в личных целях на принадлежащих вам устройствах;
+   — делать резервную копию программы для личного использования.
+
+4. Программа предоставляется «КАК ЕСТЬ» (AS IS), без каких-либо гарантий.
+   Автор не несёт ответственности за любой ущерб, включая повреждение,
+   блокировку или потерю данных устройств, возникший в результате
+   использования программы. Используйте программу только на устройствах,
+   которыми вы владеете или на обслуживание которых у вас есть разрешение
+   владельца.
+
+5. Программа использует сторонние компоненты, принадлежащие их авторам и
+   распространяемые на условиях их собственных лицензий:
+   — mtkclient — © B. Kerler, лицензия GPL-3.0;
+   — Magisk — © topjohnwu, лицензия GPL-3.0;
+   — adb и platform-tools — © Google, лицензия Apache-2.0.
+   Настоящая лицензия не ограничивает ваши права на эти компоненты,
+   предоставленные их собственными лицензиями.
+
+6. За получением письменного разрешения обращайтесь к Автору:
+   https://github.com/kirillzlobin333-hue
+
+------------------------------------------------------------------------------
+
+surflol (mtkkit package) — Proprietary License (All Rights Reserved)
+
+© 2026 kirillzlobin333-hue. All rights reserved.
+
+1. This software is an original work by kirillzlobin333-hue (the "Author").
+   All rights to the software, including its source code, interface, design,
+   texts, images (including the logo) and documentation, belong to the Author
+   and are protected by copyright law.
+
+2. Without the prior written permission of the Author it is PROHIBITED to:
+   — copy or distribute the software or any of its files, in whole or in part;
+   — modify, adapt, decompile or disassemble the software;
+   — create derivative works based on the software;
+   — use the name "surflol" or its logo in other projects;
+   — claim authorship of the software or remove copyright notices.
+
+3. Permitted without permission: personal use of the software on devices you
+   own, and making a personal backup copy.
+
+4. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. The
+   Author is not liable for any damage, including bricking or data loss,
+   caused by the use of the software. Use it only on devices you own or are
+   authorized to service.
+
+5. The software uses third-party components that belong to their authors and
+   are distributed under their own licenses: mtkclient — © B. Kerler,
+   GPL-3.0; Magisk — © topjohnwu, GPL-3.0; adb / platform-tools — © Google,
+   Apache-2.0. Nothing in this license limits the rights granted to you by
+   those licenses.
+
+6. To request written permission, contact the Author:
+   https://github.com/kirillzlobin333-hue
