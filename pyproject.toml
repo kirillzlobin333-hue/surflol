@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "surflol"
-version = "0.6.1"
+version = "0.7.0"
 description = "GUI/CLI orchestrator for MediaTek Android devices on top of mtkclient, adb and fastboot: bootloader unlock, flashing, Magisk root"
 readme = "README.md"
 requires-python = ">=3.9"

@@ -62,3 +62,21 @@ class LoadSaveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OptionTests(unittest.TestCase):
+    def test_get_set_option_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cfg.json")
+            self.assertIsNone(config.get_option("geometry", cfg_path=path))
+            config.set_option("geometry", "900x700+10+20", cfg_path=path)
+            self.assertEqual(config.get_option("geometry", cfg_path=path),
+                             "900x700+10+20")
+            # other settings survive
+            config.set_workdir(os.path.join(tmp, "data"), cfg_path=path)
+            self.assertEqual(config.get_option("geometry", cfg_path=path),
+                             "900x700+10+20")
+
+
+if __name__ == "__main__":
+    unittest.main()

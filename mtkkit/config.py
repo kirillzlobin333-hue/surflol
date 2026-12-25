@@ -63,6 +63,19 @@ def workdir(cfg_path: Optional[str] = None) -> str:
     return path
 
 
+def get_option(key: str, default=None, cfg_path: Optional[str] = None):
+    """Read an arbitrary user option (e.g. the saved window geometry)."""
+    return load(cfg_path).get(key, default)
+
+
+def set_option(key: str, value, cfg_path: Optional[str] = None) -> None:
+    """Persist an arbitrary user option."""
+    cfg_path = cfg_path or _CONFIG_PATH
+    cfg = load(cfg_path)
+    cfg[key] = value
+    save(cfg, cfg_path)
+
+
 def set_workdir(path: str, cfg_path: Optional[str] = None) -> None:
     """Persist a new data folder and create it."""
     cfg_path = cfg_path or _CONFIG_PATH
