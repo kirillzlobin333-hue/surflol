@@ -549,6 +549,23 @@ class App:
         ttk.Button(row2, text="Установить Magisk на телефон",
                    command=self.on_install_magisk).pack(side="left", padx=4)
         ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
+        ttk.Label(tab, text="Кастомная прошивка (после разблокировки загрузчика):",
+                  font=FONT).pack(anchor="w")
+        crow = ttk.Frame(tab)
+        crow.pack(anchor="w", pady=8)
+        ttk.Button(crow, text="1️⃣ Прошить TWRP (рекавери)",
+                   command=self.on_flash_twrp).pack(side="left", padx=4)
+        ttk.Button(crow, text="2️⃣ Установить прошивку из zip",
+                   style="Big.TButton",
+                   command=self.on_flash_custom_zip).pack(side="left", padx=4)
+        self._hint(tab,
+                   "Кастомная прошивка ставится через кастомное рекавери (TWRP), и оно "
+                   "должно существовать именно для вашей модели (для Honor 8S выбор, "
+                   "увы, небольшой). Программа сделает всё сама: прошьёт рекавери и "
+                   "отправит прошивку. В самом TWRP нужно будет один раз нажать "
+                   "«Advanced → ADB Sideload».")
+
+        ttk.Separator(tab, orient="horizontal").pack(fill="x", pady=12)
         ttk.Label(tab, text="Бэкап и откат (страховка):", font=FONT).pack(anchor="w")
         row3 = ttk.Frame(tab)
         row3.pack(anchor="w", pady=8)
@@ -936,6 +953,98 @@ class App:
                 rootflow.cmd_flash(fb, part, path, assume_yes=True, on_line=self.q.put)
 
         self.run_bg(f"прошивка {part}", work)
+
+    # -- custom ROM ----------------------------------------------------------
+
+    def on_flash_twrp(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Выберите образ кастомного рекавери (TWRP)",
+            filetypes=[("Образы", "*.img"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "surflol",
+            f"Прошить {os.path.basename(path)} в раздел recovery?\n\n"
+            "Загрузчик должен быть уже разблокирован. Данные не стираются.\n"
+            "После прошивки телефон сам загрузится в новое рекавери.\n\n"
+            "Продолжить?",
+        ):
+            return
+
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is not None and adb.is_ready():
+                self.q.put("Перезагружаю телефон в режим fastboot...")
+                try:
+                    adb.reboot("bootloader")
+                except Exception as exc:
+                    self.q.put(f"(не страшно) {exc}")
+                import time
+
+                time.sleep(6)
+            from .fastboot import FastbootError, open_fastboot
+
+            try:
+                with open_fastboot() as fb:
+                    rootflow.cmd_flash(fb, "recovery", path, assume_yes=True,
+                                       on_line=self.q.put)
+                    self.q.put("Рекавери прошито! ✓ Загружаю телефон в него...")
+                    fb.reboot("recovery")
+                    self.q.put("Готово — на экране телефона должно появиться TWRP.")
+            except FastbootError as exc:
+                self.q.put(f"Не получилось через fastboot: {exc}")
+                self.q.put("Телефон должен быть в режиме fastboot (экран с надписью "
+                           "FASTBOOT). Либо прошейте этот же образ через BROM кнопкой "
+                           "«Прошить образ в раздел...» (раздел: recovery).")
+
+        self.run_bg("прошивка кастомного рекавери", work)
+
+    def on_flash_custom_zip(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Выберите zip-файл кастомной прошивки",
+            filetypes=[("Прошивка (zip)", "*.zip"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "surflol",
+            f"Установить прошивку {os.path.basename(path)}?\n\n"
+            "Нужно, чтобы загрузчик был разблокирован и стояло кастомное "
+            "рекавери (TWRP).\n\n"
+            "Программа сама перезагрузит телефон в рекавери и отправит файл.\n"
+            "От вас потребуется ОДИН раз нажать в TWRP:\n"
+            "Advanced → ADB Sideload → провести свайп.\n\n"
+            "ВСЕ ДАННЫЕ ТЕЛЕФОНА БУДУТ СТЁРТЫ. Продолжить?",
+        ):
+            return
+
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is None:
+                self.q.put("adb не найден — установите движок (кнопка на этой же вкладке).")
+                return
+            if adb.is_ready():
+                self.q.put("Перезагружаю телефон в рекавери...")
+                try:
+                    adb.reboot("recovery")
+                except Exception:
+                    pass
+            else:
+                self.q.put("Телефон не виден через adb — возможно, он уже в рекавери. "
+                           "Если нет — загрузитесь в TWRP вручную.")
+            self.q.put("В TWRP нажмите: Advanced → ADB Sideload → проведите свайп.")
+            rc = rootflow.adb_sideload_zip(adb, path, on_line=self.q.put)
+            if rc == 0:
+                self.q.put("Теперь в TWRP нажмите Reboot → System. Телефон загрузится "
+                           "в новую прошивку — первый запуск бывает долгим, до 10 минут. "
+                           "Терпение 🙂")
+
+        self.run_bg("установка кастомной прошивки", work)
 
     # -- root wizard --------------------------------------------------------
 

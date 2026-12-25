@@ -878,3 +878,48 @@ def adb_reboot_to_brom(adb, on_line=None) -> bool:
     except Exception as exc:
         say(f"Не получилось: {exc}")
         return False
+
+
+def adb_sideload_zip(adb, zip_path: str, on_line=None, wait_s: float = 240.0) -> int:
+    """Установить zip-прошивку через кастомное рекавери (adb sideload).
+
+    Телефон должен быть в рекавери (TWRP) в режиме ADB Sideload — программа
+    сама дождётся этого режима и сама отправит файл. Возвращает 0 при успехе.
+    """
+    def say(msg: str) -> None:
+        if on_line:
+            on_line(msg)
+
+    say("Жду, пока телефон войдёт в режим ADB Sideload...")
+    deadline = time.time() + wait_s
+    while True:
+        try:
+            devs = adb.devices()
+        except Exception:
+            devs = {}
+        if "sideload" in devs.values():
+            break
+        if time.time() >= deadline:
+            say("Телефон так и не перешёл в режим ADB Sideload.")
+            say("В рекавери (TWRP) нажмите «Advanced → ADB Sideload», проведите "
+                "свайп и запустите эту кнопку снова.")
+            return 2
+        time.sleep(2)
+
+    say("Телефон на связи в режиме sideload — отправляю прошивку.")
+    say("Не отключайте кабель! Установка занимает несколько минут...")
+    try:
+        res = adb.run("sideload", zip_path, timeout=3600)
+    except Exception as exc:
+        say(f"Ошибка при отправке прошивки: {exc}")
+        return 1
+    out = (getattr(res, "stdout", "") or "") + (getattr(res, "stderr", "") or "")
+    for line in out.splitlines():
+        if line.strip():
+            say("  " + line.strip())
+    # старые adb возвращают код 1 даже при успешной передаче ("Total xfer")
+    if res.returncode == 0 or "xfer" in out.lower():
+        say("Прошивка установлена! ✓")
+        return 0
+    say(f"adb sideload завершился с ошибкой (код {res.returncode}).")
+    return 1

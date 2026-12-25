@@ -225,3 +225,57 @@ class RebootToBromTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeSideloadAdb:
+    def __init__(self, states, rc=0, out="Total xfer: 1.00x"):
+        self.states = list(states)   # what devices() returns each call
+        self.rc = rc
+        self.out = out
+        self.sent = []
+
+    def devices(self):
+        st = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return {"ABC123": st}
+
+    def run(self, *args, timeout=None):
+        self.sent.append(args)
+        import types
+        return types.SimpleNamespace(returncode=self.rc, stdout=self.out, stderr="")
+
+
+class SideloadTests(unittest.TestCase):
+    def test_installs_when_phone_in_sideload(self):
+        adb = FakeSideloadAdb(["sideload"])
+        lines = []
+        rc = rootflow.adb_sideload_zip(adb, "rom.zip", on_line=lines.append, wait_s=1)
+        self.assertEqual(rc, 0)
+        self.assertEqual(adb.sent[0][:2], ("sideload", "rom.zip"))
+        self.assertTrue(any("установлена" in l for l in lines))
+
+    def test_waits_then_succeeds(self):
+        adb = FakeSideloadAdb(["device", "sideload"])
+        rc = rootflow.adb_sideload_zip(adb, "rom.zip", wait_s=10)
+        self.assertEqual(rc, 0)
+
+    def test_timeout_is_honest(self):
+        adb = FakeSideloadAdb(["device"])
+        lines = []
+        rc = rootflow.adb_sideload_zip(adb, "rom.zip", on_line=lines.append, wait_s=0)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("ADB Sideload" in l for l in lines))
+
+    def test_old_adb_xfer_output_counts_as_success(self):
+        adb = FakeSideloadAdb(["sideload"], rc=1, out="Total xfer: 1.00x")
+        rc = rootflow.adb_sideload_zip(adb, "rom.zip", wait_s=1)
+        self.assertEqual(rc, 0)
+
+    def test_real_failure_reported(self):
+        adb = FakeSideloadAdb(["sideload"], rc=1, out="adb: failed")
+        lines = []
+        rc = rootflow.adb_sideload_zip(adb, "rom.zip", on_line=lines.append, wait_s=1)
+        self.assertEqual(rc, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
