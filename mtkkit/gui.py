@@ -457,6 +457,16 @@ class App:
         ttk.Button(row2, text="Перезагрузить телефон", command=lambda: self.on_reboot("")).pack(side="left", padx=4)
         ttk.Button(row2, text="Перезагрузка в bootloader",
                    command=lambda: self.on_reboot("bootloader")).pack(side="left", padx=4)
+        row3 = ttk.Frame(tab)
+        row3.pack(anchor="w", pady=4)
+        ttk.Button(row3, text="✨ Войти в BROM без кнопок",
+                   style="Big.TButton", command=self.on_enter_brom).pack(side="left", padx=4)
+        self._hint(tab,
+                   "✨ Лайфхак: если телефон включён и отладка по USB работает, многие "
+                   "телефоны MediaTek умеют переходить в BROM по обычной команде — "
+                   "нажмите кнопку выше, зажимать ничего не нужно. Если модель так "
+                   "не умеет, программа честно скажет об этом в журнале — тогда "
+                   "используйте кнопки, как написано выше.")
 
     # -- tab 2: unlock --------------------------------------------------------
 
@@ -819,6 +829,28 @@ class App:
             self.q.put("Нет движка mtkclient и adb — установите движок (вкладка «4»).")
 
         self.run_bg("переход в fastboot", work)
+
+    def on_enter_brom(self) -> None:
+        def work():
+            from .adb import try_adb
+
+            adb = try_adb()
+            if adb is None or not adb.is_ready():
+                self.q.put("Телефон не найден через отладку USB (adb).")
+                self.q.put("Для этой кнопки телефон должен быть ВКЛЮЧЁН, с включённой "
+                           "отладкой по USB и подключён кабелем. Если отладка не "
+                           "включена — включите её (подсказка выше) или используйте "
+                           "вход в BROM кнопками.")
+                return
+            ok = rootflow.adb_reboot_to_brom(adb, on_line=self.q.put)
+            if ok:
+                self.q.put("Теперь смотрите на телефон: если он ушёл в режим BROM — "
+                           "программа увидит его сама (вкладки 2 и 3). А если телефон "
+                           "просто перезагрузился как обычно — значит, эта модель так "
+                           "не умеет, и BROM входит только кнопками: выключите телефон, "
+                           "зажмите обе кнопки громкости и подключите кабель.")
+
+        self.run_bg("вход в BROM без кнопок", work)
 
     def on_reboot(self, target: str) -> None:
         if not messagebox.askyesno("surflol", f"Перезагрузить телефон{(' → ' + target) if target else ''}?"):

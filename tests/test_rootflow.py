@@ -176,3 +176,52 @@ class BackupRestoreTests(unittest.TestCase):
             with mock.patch("mtkkit.engine.require_engine", return_value=NoEngine()):
                 rc = rootflow.restore_stock(workdir=tmp, assume_yes=True)
         self.assertEqual(rc, 2)
+
+
+class FakeRebootAdb:
+    def __init__(self, run_rc=0, run_exc=None, shell_exc=None):
+        self.calls = []
+        self.run_rc = run_rc
+        self.run_exc = run_exc
+        self.shell_exc = shell_exc
+
+    def run(self, *args, timeout=None):
+        self.calls.append(("run",) + args)
+        if self.run_exc:
+            raise self.run_exc
+        import types
+        return types.SimpleNamespace(returncode=self.run_rc, stdout="", stderr="")
+
+    def shell(self, *args, timeout=None):
+        self.calls.append(("shell",) + args)
+        if self.shell_exc:
+            raise self.shell_exc
+        return ""
+
+
+class RebootToBromTests(unittest.TestCase):
+    def test_first_command_wins(self):
+        adb = FakeRebootAdb(run_rc=0)
+        lines = []
+        ok = rootflow.adb_reboot_to_brom(adb, on_line=lines.append)
+        self.assertTrue(ok)
+        self.assertEqual(adb.calls[0][:3], ("run", "reboot", "brom"))
+        self.assertTrue(any("принята" in l for l in lines))
+
+    def test_falls_back_to_shell(self):
+        adb = FakeRebootAdb(run_rc=1)
+        lines = []
+        ok = rootflow.adb_reboot_to_brom(adb, on_line=lines.append)
+        self.assertTrue(ok)
+        self.assertEqual(adb.calls[1][:3], ("shell", "reboot", "brom"))
+
+    def test_honest_failure(self):
+        adb = FakeRebootAdb(run_exc=RuntimeError("no"), shell_exc=RuntimeError("no"))
+        lines = []
+        ok = rootflow.adb_reboot_to_brom(adb, on_line=lines.append)
+        self.assertFalse(ok)
+        self.assertTrue(any("Не получилось" in l for l in lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -850,3 +850,31 @@ def restore_stock(workdir: Optional[str] = None, assume_yes: bool = False,
         return 1
     _say("Готово: стоковые разделы возвращены, телефон перезагружается.", on_line)
     return 0
+
+
+def adb_reboot_to_brom(adb, on_line=None) -> bool:
+    """Попробовать перезагрузить телефон прямо в режим BROM по команде.
+
+    Многие телефоны MediaTek понимают `adb reboot brom` — тогда зажимать
+    кнопки не нужно вообще. Требуется включённая отладка по USB.
+    Работает, увы, не на всех моделях (зависит от прошивки).
+    """
+    def say(msg: str) -> None:
+        if on_line:
+            on_line(msg)
+
+    say("Пробую перевести телефон в BROM без кнопок: adb reboot brom ...")
+    try:
+        res = adb.run("reboot", "brom", timeout=15)
+        if res.returncode == 0:
+            say("Команда принята! Телефон должен сам уйти в режим BROM.")
+            return True
+    except Exception as exc:
+        say(f"Обычная команда не прошла ({exc}), пробую через adb shell ...")
+    try:
+        adb.shell("reboot", "brom", timeout=15)
+        say("Команда принята! Телефон должен сам уйти в режим BROM.")
+        return True
+    except Exception as exc:
+        say(f"Не получилось: {exc}")
+        return False
